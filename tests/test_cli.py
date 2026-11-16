@@ -56,6 +56,8 @@ def test_pipe_mode_feeds_data_to_the_command():
 
 
 def test_init_scripts():
+    assert "bindkey '^G' __boop_widget" in boop("--init", "zsh").stdout              # Ctrl+G: no terminal settings
+    assert '"\\C-g": __boop_widget' in boop("--init", "bash").stdout
     for sh, needle in [("zsh", "bindkey"), ("bash", "bind -x"), ("fish", "commandline"),
                        ("powershell", "Set-PSReadLineKeyHandler"), ("cmd", "nothing to install")]:
         r = boop("--init", sh)
@@ -196,3 +198,17 @@ def test_clear_history(tmp_path):
     r = boop("--clear-history", env=env)
     assert r.returncode == 0 and "forgot 2 past runs" in r.stdout and not hist.exists()
     assert boop("--clear-history", env=env).returncode == 0          # nothing left: still fine
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="needs a POSIX pty")
+def test_panel_bang_and_shortcut_and_keys_overlay(tmp_path):
+    out = tmp_path / "out"
+    (tmp_path / "config.toml").write_text('[shortcuts]\ngs = "git status --short"\n')
+    env = _pty_env(tmp_path, BOOP_FAKE="{}", BOOP_CONFIG=str(tmp_path / "config.toml"))
+    rc, _ = _in_a_terminal(["--shell", "bash", "--repl", "--out", str(out)], ["!echo hi there", "\r"], env, tmp_path)
+    assert rc == 0 and out.read_text() == "echo hi there"
+    rc, _ = _in_a_terminal(["--shell", "bash", "--repl", "--out", str(out)], ["gs", "\r"], env, tmp_path)
+    assert rc == 0 and out.read_text() == "git status --short"
+    rc, screen = _in_a_terminal(["--shell", "bash", "--repl", "--out", str(tmp_path / "o2")], ["?", "\x1b"], env, tmp_path)
+    text = _plain_text(screen)
+    assert "ctrl Y · ctrl X" in text and "your shortcuts: gs" in text and "ctrl G" in text

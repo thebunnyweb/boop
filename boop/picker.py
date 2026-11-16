@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .highlight import tokens
+from .shortcuts import direct, suggestions
 from .ui import IS_WINDOWS, Terminal, home_path, text_width
 
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -116,7 +117,7 @@ def fuzzy(query: str, text: str) -> tuple[int, list[int]] | None:
 
 @dataclass
 class Item:
-    kind: str                       # "ask" | "answer" | "past"
+    kind: str                       # "ask" | "answer" | "past" | "direct" (no model) | "fill" (needs words)
     command: str = ""
     request: str = ""
     explanation: str = ""
@@ -130,8 +131,17 @@ class Result:
     request: str
 
 
+# Every key is Control, never ⌘: terminals keep Cmd for themselves (Cmd+C copies text in the terminal window).
+HELP = [("⏎  ↑ ↓", "ask boop or run the selected command · move through the list"),
+        ("tab", "edit the selected command before running it"),
+        ("ctrl Y · ctrl X", "copy the selected command · forget a past run"),
+        ("ctrl C", "clear what you typed (on an empty line: leave)"),
+        ("!pwd", "run anything exactly as typed: no model"),
+        ("esc", "back, or leave boop")]
+
+
 def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
-         query: str = "", auto_ask: bool = False, preload=None) -> Result | None:
+         query: str = "", auto_ask: bool = False, preload=None, shortcuts: dict | None = None) -> Result | None:
     """Open the panel. `ask(request) -> Answer`, `warnings_for(command) -> [str]`. None means esc/Ctrl-D."""
     from prompt_toolkit.application import Application, get_app
     from prompt_toolkit.buffer import Buffer
@@ -144,6 +154,7 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
     from prompt_toolkit.styles import Style
 
     runs = load_runs()
+    shortcuts = shortcuts or {}
     st = dict(items=[], sel=0, mode="search", busy=None, error="", answer=None, took=None, asked_for=None)
     #  mode: search (typing a request) | edit (changing a command) | confirm (risky: type yes)
 
@@ -158,11 +169,17 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
 
     def refresh_items() -> None:
         q = buf.text.strip()
+        st["help"] = q == "?"
         items = []
+        d = direct(q, shortcuts)
+        if d:                                            # !cmd or a shortcut: runs without the model
+            items.append(Item("direct", d[0], q, d[1]))
+        for name, template in suggestions(q, shortcuts):
+            items.append(Item("fill", template, name, f"your shortcut “{name}”"))
         if st["answer"] is not None and st["asked_for"] == q:
             items.append(st["answer"])
             items += st.get("alts", [])
-        elif q:
+        elif q and not q.startswith("!") and not st["help"]:
             items.append(Item("ask", request=q))
         scored = []
         for r in runs:
@@ -204,6 +221,12 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
         threading.Thread(target=work, daemon=True).start()
 
     def choose(it: Item, app_) -> None:
+        if it.kind == "fill":                            # a shortcut that wants words after it, or a longer name
+            text = it.request + (" " if "{}" in it.command else "")
+            buf.document = Document(text, len(text))
+            if "{}" not in it.command:
+                choose(Item("direct", it.command, it.request, it.explanation), app_)
+            return
         if it.kind == "ask" and it.request.lower() in ("exit", "quit", "q", ":q"):
             app_.exit(result=None)
             return
@@ -332,10 +355,13 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
             keys_ = [("type yes ⏎", "run"), ("esc", "back")]
         elif st["mode"] == "edit":
             keys_ = [("⏎", "run"), ("esc", "back")]
+        elif st.get("help"):
+            keys_ = [("⌫", "back to typing"), ("esc", "quit")]
         else:
-            keys_ = [("⏎", "run" if (selected() and selected().kind != "ask") else "ask"), ("⇥", "edit"),
+            keys_ = [("⏎", "run" if (selected() and selected().kind != "ask") else "ask"), ("tab", "edit"),
                      ("^Y", "copy")] + ([("^X", "forget")] if selected() and selected().kind == "past" else []) + \
-                [("esc", "quit")]
+                ([("?", "keys")] if not buf.text.strip() else []) + [("esc", "quit")]
+            keys_ = [(k.replace("^", "ctrl "), label) for k, label in keys_]
         frags, used = [("class:border", "╰─ ")], 3
         for k, label in keys_:
             piece = f" {k}  {label}  "
@@ -358,6 +384,10 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
                     ("class:dim", f" · {secs:.1f}s ")]
         if st["error"]:
             return [("class:warn", st["error"])]
+        if st.get("help") or buf.text.strip().startswith("!"):
+            icon, words = ("? ", "keys and shortcuts ") if st.get("help") else ("⚡ ", "runs exactly as typed · no model ")
+            return [("class:accent", icon), ("class:dim", words),
+                    ("class:rule", "─" * max(0, w - text_width(icon) - text_width(words)))]
         n_past = sum(1 for it in st["items"] if it.kind == "past")
         head = []
         if st["answer"] is not None and st["asked_for"] == buf.text.strip():
@@ -373,12 +403,26 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
 
     def list_row(i):
         def fn(w):
+            if st.get("help"):
+                if i >= len(HELP):
+                    return []
+                k, what = HELP[i]
+                return [("", "  "), ("class:pill", f" {k:<15} "), ("class:text", f"  {what}")]
             items = st["items"]
             j = row_index(i)
             if j >= len(items):
                 return []
             it, on = items[j], j == st["sel"]
             mark = [("class:pointer", "▌ ")] if on else [("", "  ")]
+            if it.kind in ("direct", "fill"):
+                cmd = tokens(it.command)
+                frags = [("", "  "), ("class:accent", "⚡ ")] + ([(f"{s} bold", t) for s, t in cmd] if on else cmd)
+                frags[0] = mark[0]
+                note = it.explanation + (" · type what goes in {}" if it.kind == "fill" and "{}" in it.command else "")
+                room = w - 2 - text_width("⚡ ") - text_width(it.command)    # ⚡ is a wide character
+                if room > text_width(note) + 3:
+                    frags += [("", " " * (room - text_width(note))), ("class:dim", note)]
+                return frags
             if it.kind == "ask":
                 return mark + [("class:ask", "✦ ask boop  "), ("class:quote", f"“{it.request}”")]
             cmd = tokens(it.command)
@@ -396,6 +440,11 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
 
     def preview(line_no):
         def fn(w):
+            if st.get("help"):
+                lines = [[("class:dim", "your shortcuts: "), ("class:text", ", ".join(sorted(shortcuts)))]] if shortcuts \
+                    else [[("class:dim", "add your own under [shortcuts] in ~/.config/boop/config.toml (boop --init-config)")]]
+                lines.append([("class:dim", "hotkey at your normal prompt: type English, press ctrl G")])
+                return lines[line_no] if line_no < len(lines) else []
             if st["mode"] in ("edit", "confirm"):
                 it = st.get("pending") if st["mode"] == "confirm" else None
                 text = it.explanation if it else ""

@@ -47,7 +47,8 @@ __boop_widget() {                                   # Option/Alt+Enter: English 
   rm -f "$__boop_err"
 }
 zle -N __boop_widget
-bindkey '^[^M' __boop_widget
+bindkey '^[^M' __boop_widget                       # Option/Alt+Enter (needs Option-as-Meta on macOS)
+bindkey '^G' __boop_widget                          # Ctrl+G: works everywhere, no settings
 '''
 
 BASH = r'''# boop — bash integration. Add to ~/.bashrc:  eval "$(boop --init bash)"
@@ -84,6 +85,7 @@ __boop_widget() {                                   # Alt+Enter (bash 4+): Engli
   if [ -n "$__boop_cmd" ]; then READLINE_LINE=$__boop_cmd; READLINE_POINT=${#__boop_cmd}; fi
 }
 bind -x '"\e\C-m": __boop_widget' 2>/dev/null
+bind -x '"\C-g": __boop_widget' 2>/dev/null
 '''
 
 FISH = r'''# boop — fish integration. Add to ~/.config/fish/config.fish:  boop --init fish | source
@@ -125,6 +127,7 @@ function __boop_widget                               # Alt+Enter: English on the
     commandline -f repaint
 end
 bind \e\r __boop_widget
+bind \cg __boop_widget
 '''
 
 POWERSHELL = r'''# boop — PowerShell integration. Add to $PROFILE:  Invoke-Expression (& boop --init powershell | Out-String)

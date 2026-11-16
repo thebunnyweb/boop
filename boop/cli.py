@@ -64,6 +64,25 @@ def _clear(term) -> None:
     _status(term, seq)
 
 
+def _shortcuts() -> dict:
+    from .config import ConfigError
+    from .shortcuts import load
+    try:
+        return load()
+    except ConfigError as e:
+        print(f"boop: config: {e}", file=sys.stderr)
+        return {}
+
+
+def answer(request: str, shell: str, *, sample=None, term=None) -> Answer:
+    """The command for a request: straight from `!…` or a shortcut when it is one, else from the model."""
+    from .shortcuts import direct
+    d = direct(request, _shortcuts())
+    if d:
+        return Answer(d[0], d[1])
+    return ask(request, context_for(request, shell, sample=sample), term)
+
+
 def context_for(request: str, shell: str, *, sample=None) -> Context:
     """Everything the model sees besides the request, including folders the request names."""
     from . import index
@@ -153,10 +172,13 @@ def interactive(term, shell: str, *, out: str | None, request: str = "", english
     def ask_model(req: str) -> Answer:
         ctx = context_for(req, shell, sample=sample)
         return with_alternatives(parse_answer(backend().generate(build_messages(req, ctx))), ctx.known)
+    from .shortcuts import direct
+    shortcuts = _shortcuts()
     try:
         res = picker.pick(term, ask=ask_model, warnings_for=lambda c: warnings(c, shell, os.getcwd()),
                           cwd=os.getcwd(), shell=shell, model=model_label().removesuffix(" (local)"),
-                          query=request, auto_ask=bool(request), preload=backend)
+                          query=request, auto_ask=bool(request) and not direct(request, shortcuts),
+                          preload=backend, shortcuts=shortcuts)
     except Exception as e:                      # a terminal prompt_toolkit can't drive: plain prompts still work
         if os.environ.get("BOOP_DEBUG"):
             term.write(f"[boop: panel failed: {e!r}]")
@@ -183,7 +205,7 @@ def plain(term, shell: str, *, out: str | None, request: str = "", english: bool
         request = line.strip()
         if not request:
             return 1
-    ans = ask(request, context_for(request, shell, sample=sample), term)
+    ans = answer(request, shell, sample=sample, term=term)
     if not ans.command:
         note(term, ans.explanation or "couldn't come up with a command for that.", RED)
         return 1
@@ -197,7 +219,7 @@ def run_without_asking(request: str, shell: str, *, out: str | None, term, spool
     """-y: safe commands run straight away; risky ones still go through the panel."""
     from .ui import RED, note, show_answer
 
-    ans = ask(request, context_for(request, shell, sample=sample), term)
+    ans = answer(request, shell, sample=sample, term=term)
     if not ans.command:
         msg = ans.explanation or "couldn't come up with a command for that."
         if term:
@@ -317,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
             spool, sample = read_pipe()
 
         if a.print:                                 # hotkeys and scripts: command on stdout, nothing else
-            ans = ask(request, context_for(request, shell, sample=sample), term=None)
+            ans = answer(request, shell, sample=sample)
             if not ans.command:
                 print(f"boop: {ans.explanation or 'no command for that'}", file=sys.stderr)
                 return 1

@@ -32,12 +32,43 @@ model. Risky commands (deletes, overwrites, force-push, sudo) show a red warning
 boop find big log files                    # 1. one request
 boop                                       # 2. English mode: a new panel after each command, esc to leave
 cat server.log | boop count errors per hour   # 3. pipe data in
-show disk usage sorted   ⌥⏎                # 4. hotkey: type English at your prompt, press Alt/Option+Enter
+show disk usage sorted   ⌃G                # 4. hotkey: type English at your prompt, press Ctrl+G
 ```
 
 English mode opens a fresh panel after each command until you press esc. It remembers the last few steps,
-so "now zip them" works. Keys: ↑↓ (or Ctrl-P/N) move, ⏎ asks or runs, ⇥ edits the command first, Ctrl-Y
-copies, Ctrl-X forgets a past run (`boop --clear-history` forgets them all), esc goes back or quits. `BOOP_PLAIN=1` swaps the panel for plain line-by-line prompts. In a pipe, boop shows the model only the first few lines; the whole input goes to the command.
+so "now zip them" works.
+
+### Keys (on a Mac too: it's always **Control**, never ⌘)
+
+Terminals keep ⌘ for themselves (⌘C copies text in the window), so boop uses Control. Type `?` in the panel to see these.
+
+| Key | Does |
+|---|---|
+| `⏎` | ask boop, or run the selected command |
+| `↑` `↓` (or `ctrl P` `ctrl N`) | move through answers and past runs |
+| `tab` | edit the selected command before it runs |
+| `ctrl Y` | copy the selected command |
+| `ctrl X` | forget the selected past run (`boop --clear-history` forgets them all) |
+| `ctrl C` | clear what you typed; on an empty line, leave |
+| `esc` | back one step, or leave boop |
+| `ctrl G` | **at your normal prompt:** turn the English you typed into a command (the hotkey) |
+
+### Skip the model: `!` and shortcuts
+
+`!` runs anything exactly as typed (`!pwd`, `!git push`): handy inside English mode. Shortcuts are your own words
+for commands you type a lot, in `~/.config/boop/config.toml`:
+
+```toml
+[shortcuts]
+gs = "git status --short"
+kp = "lsof -ti tcp:{} | xargs kill"     # kp 3000  →  lsof -ti tcp:3000 | xargs kill
+serve = "python3 -m http.server"        # serve 9000 → … http.server 9000 (extra words go at the end)
+```
+
+Type the name in the panel, or `boop gs` from anywhere. Neither `!` nor shortcuts ask the model, and both still go
+through the safety checks, so `kp 3000` still asks for `yes`.
+
+`BOOP_PLAIN=1` swaps the panel for plain line-by-line prompts. In a pipe, boop shows the model only the first few lines; the whole input goes to the command.
 
 Other handy flags: `boop -p …` prints just the command (for scripts, or `| sh`), `boop -y …` runs safe commands without asking, `boop -x 'tar -xzvf a.tgz'` explains a command.
 
@@ -79,7 +110,9 @@ Then add the shell integration. It lets `cd`, `export` and history work, and add
 | fish | `~/.config/fish/config.fish` | `boop --init fish \| source` |
 | PowerShell | `$PROFILE` | `Invoke-Expression (& boop --init powershell \| Out-String)` |
 
-Hotkey: **Alt/Option+Enter** in zsh, bash 4+ and fish; **Ctrl+G** in PowerShell, because Windows Terminal uses Alt+Enter for full screen. On macOS Terminal/iTerm2, turn on "Use Option as Meta key" for the Option+Enter hotkey.
+Hotkey: **Ctrl+G** in every shell, no terminal settings needed. zsh, bash 4+ and fish also take **Alt/Option+Enter**,
+but on macOS that only works after turning on "Use Option as Meta key" (Terminal: Settings → Profiles → Keyboard;
+iTerm2: Profiles → Keys → Left Option key: Esc+).
 
 Without the integration boop still works, but it runs the command itself, so a `cd` won't stick.
 

@@ -95,7 +95,7 @@ class ConfigError(Exception):
 
 PROVIDER_KEYS = {"preset", "type", "model", "base_url", "api_key", "api_key_env", "api_key_cmd", "api_key_header",
                  "api_key_prefix", "headers", "effort", "deployment", "api_version", "file", "network"}
-TOP_KEYS = {"use", "providers", "network"}
+TOP_KEYS = {"use", "providers", "network", "shortcuts"}
 _KEY_TYPOS = {"apikey", "api-key", "key", "token", "api_token", "secret", "password", "openai_api_key"}
 
 
@@ -115,6 +115,10 @@ def validate(raw: dict) -> None:
             where = " (provider settings go inside a [providers.NAME] table)" if k in PROVIDER_KEYS or hint == "api_key" \
                 else (f": did you mean '{hint}'?" if hint else "")
             raise ConfigError(f"{config_path()}: unknown setting '{k}'{where}")
+    from .shortcuts import check as check_shortcuts
+    problems = check_shortcuts(raw.get("shortcuts") or {})
+    if problems:
+        raise ConfigError(f"{config_path()}: " + "; ".join(problems))
     for name, spec in (raw.get("providers") or {}).items():
         if not isinstance(spec, dict):
             raise ConfigError(f"providers.{name} must be a table: [providers.{name}]")
@@ -304,6 +308,13 @@ use = "local"                 # boop's own small model, runs on your machine
 # api_key_header = "x-api-key"          # if it doesn't use Authorization: Bearer …
 # headers = { "X-Team" = "platform" }   # any extra headers it wants
 # network = { client_cert = "~/certs/me.pem", client_key = "~/certs/me.key" }   # if it wants mutual TLS
+
+# Shortcuts run straight away, no model: type the name in the panel, or `boop gs`. `{}` takes the words after it.
+# (And anything starting with ! runs exactly as typed: !pwd)
+# [shortcuts]
+# gs = "git status --short"
+# kp = "lsof -ti tcp:{} | xargs kill"   # kp 3000
+# serve = "python3 -m http.server"      # serve 9000
 
 # [network]
 # ca_bundle = "~/certs/corp-root.pem"   # behind a proxy that inspects HTTPS: its root CA (PEM)

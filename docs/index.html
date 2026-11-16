@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>boop: nudge your shell</title>
+<meta name="description" content="Say what you want in plain English, get the shell command. Runs on your machine, or with any LLM. macOS, Linux, Windows.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --base: #1e1e2e; --mantle: #181825; --crust: #11111b; --surface: #313244; --surface2: #45475a;
+    --overlay: #7f849c; --text: #cdd6f4; --subtext: #bac2de;
+    --mauve: #cba6f7; --peach: #fab387; --green: #a6e3a1; --blue: #89b4fa; --teal: #94e2d5;
+    --yellow: #f9e2af; --red: #f38ba8; --pink: #f5c2e7;
+    --bg: var(--base); --card: var(--mantle); --ink: var(--text); --muted: var(--overlay); --line: var(--surface);
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace; --sans: Inter, system-ui, -apple-system, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #eff1f5; --card: #e6e9ef; --ink: #4c4f69; --muted: #6c6f85; --line: #ccd0da;
+      --mauve: #8839ef; --peach: #fe640b; --green: #40a02b; --blue: #1e66f5; --teal: #179299;
+      --yellow: #df8e1d; --red: #d20f39; --pink: #ea76cb;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #eff1f5; --card: #e6e9ef; --ink: #4c4f69; --muted: #6c6f85; --line: #ccd0da;
+    --mauve: #8839ef; --peach: #fe640b; --green: #40a02b; --blue: #1e66f5; --teal: #179299;
+    --yellow: #df8e1d; --red: #d20f39; --pink: #ea76cb;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 var(--sans); }
+  a { color: var(--mauve); }
+  code, pre, kbd, .mono { font-family: var(--mono); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
+
+  /* ---- nav ---- */
+  nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px);
+        background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 22px; height: 56px; overflow-x: auto; }
+  nav .logo { font: 800 20px var(--mono); color: var(--peach); text-decoration: none; white-space: nowrap; }
+  nav a.link { color: var(--muted); text-decoration: none; font-size: 15px; white-space: nowrap; }
+  nav a.link:hover { color: var(--ink); }
+  nav .spacer { flex: 1; }
+  nav .gh { font: 600 14px var(--mono); padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+            color: var(--ink); text-decoration: none; white-space: nowrap; }
+
+  /* ---- hero ---- */
+  .hero { padding: 72px 0 40px; display: grid; grid-template-columns: 1.05fr 1fr; gap: 40px; align-items: center; }
+  .hero h1 { font: 800 clamp(44px, 7vw, 76px)/1.02 var(--sans); margin: 0 0 18px; letter-spacing: -0.03em; }
+  .hero h1 .boop { color: var(--peach); font-family: var(--mono); }
+  .hero p.lede { font-size: 20px; color: var(--muted); margin: 0 0 28px; max-width: 34ch; }
+  .install { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line);
+             border-radius: 12px; padding: 12px 14px; font: 15px var(--mono); max-width: 100%; }
+  .install .p { color: var(--mauve); }
+  .install code { flex: 1; overflow-x: auto; white-space: nowrap; }
+  .install button { font: 600 13px var(--mono); background: var(--surface2); color: var(--text); border: 0;
+                    border-radius: 7px; padding: 6px 10px; cursor: pointer; }
+  .hint { color: var(--muted); font-size: 14px; margin-top: 10px; }
+
+  /* ---- the nose ---- */
+  .nose-wrap { display: flex; align-items: center; gap: 14px; margin-top: 26px; color: var(--muted); font-size: 15px; }
+  .nose { width: 54px; height: 40px; border-radius: 50% 50% 46% 46% / 60% 60% 40% 40%; background: var(--ink);
+          position: relative; cursor: pointer; border: 0; transition: transform .15s; flex: none; }
+  .nose::before, .nose::after { content: ""; position: absolute; top: 15px; width: 11px; height: 8px;
+          background: var(--bg); border-radius: 50%; }
+  .nose::before { left: 12px; } .nose::after { right: 12px; }
+  .nose:active, .nose.booped { transform: scale(.82) rotate(-6deg); }
+  .heart { position: absolute; pointer-events: none; font-size: 22px; animation: float 1s ease-out forwards; }
+  @keyframes float { to { transform: translateY(-60px) scale(1.4); opacity: 0; } }
+
+  /* ---- terminal ---- */
+  .term { background: #1e1e2e; color: #cdd6f4; border-radius: 14px; border: 1px solid #313244;
+          box-shadow: 0 30px 60px -20px rgba(0,0,0,.45); overflow: hidden; font: 13.5px/1.55 var(--mono); }
+  .term .bar { background: #181825; padding: 10px 14px; display: flex; gap: 7px; align-items: center; }
+  .term .dot { width: 11px; height: 11px; border-radius: 50%; }
+  .term .title { margin-left: 10px; color: #7f849c; font-size: 12px; }
+  .term pre { margin: 0; padding: 16px 16px 18px; min-height: 290px; white-space: pre-wrap; word-break: break-word; }
+  .c-b { color: #89b4fa; font-weight: 600 } .c-y { color: #f9e2af } .c-g { color: #a6e3a1 } .c-t { color: #94e2d5 }
+  .c-r { color: #f38ba8; font-weight: 600 } .c-m { color: #cba6f7 } .c-o { color: #fab387 } .c-d { color: #7f849c }
+  .cursor { display: inline-block; width: 8px; height: 1.1em; background: #f5e0dc; vertical-align: -2px;
+            animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ---- sections ---- */
+  section { padding: 64px 0; border-top: 1px solid var(--line); }
+  .eyebrow { font: 600 13px var(--mono); color: var(--peach); letter-spacing: .08em; text-transform: uppercase; }
+  h2 { font: 800 clamp(30px, 4.4vw, 42px)/1.12 var(--sans); margin: 8px 0 14px; letter-spacing: -0.02em; }
+  h3 { font: 700 19px var(--sans); margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 18px; max-width: 62ch; margin: 0 0 32px; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card p { margin: 6px 0 0; color: var(--muted); font-size: 15.5px; }
+  .card pre { margin: 12px 0 0; }
+  pre.code { background: #1e1e2e; color: #cdd6f4; border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+             font-size: 13.5px; line-height: 1.6; border: 1px solid #313244; }
+
+  /* say it → get it */
+  .pairs { display: grid; gap: 12px; }
+  .pair { display: grid; grid-template-columns: 1fr auto 1.25fr; gap: 14px; align-items: center;
+          background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+  .pair .say { font-size: 16.5px; }
+  .pair .say::before { content: "“"; color: var(--peach); }
+  .pair .say::after { content: "”"; color: var(--peach); }
+  .pair .arrow { color: var(--mauve); font: 800 18px var(--mono); }
+  .pair code { font-size: 13.5px; color: var(--ink); overflow-x: auto; white-space: nowrap; display: block; }
+  .pair .flag { color: var(--red); font: 600 12.5px var(--mono); }
+
+  /* four ways */
+  .way .num { font: 800 34px var(--mono); color: var(--surface2); }
+  :root[data-theme="light"] .way .num { color: var(--line); }
+
+  /* keycaps */
+  .keys { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+  .key { display: flex; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--line);
+         border-radius: 12px; padding: 12px 16px; }
+  kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 32px;
+        padding: 0 9px; border-radius: 8px; font: 600 13.5px var(--mono); background: var(--bg);
+        border: 1px solid var(--line); border-bottom-width: 3px; color: var(--ink); white-space: nowrap; }
+  .key .what { color: var(--muted); font-size: 15px; }
+  .callout { margin-top: 18px; padding: 14px 18px; border-left: 4px solid var(--peach); background: var(--card);
+             border-radius: 0 12px 12px 0; font-size: 15.5px; }
+
+  /* providers */
+  .prov { display: flex; flex-direction: column; gap: 4px; }
+  .prov .tag { align-self: flex-start; font: 600 11.5px var(--mono); padding: 2px 8px; border-radius: 999px;
+               background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+  .prov .tag.paid { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--blue); }
+  .prov .tag.local { background: color-mix(in srgb, var(--peach) 18%, transparent); color: var(--peach); }
+
+  /* grid children may shrink below their widest code line; the code scrolls inside instead */
+  .hero > *, .two > *, .grid > *, .keys > *, .pair > * { min-width: 0; }
+  .gif { width: 100%; border-radius: 14px; border: 1px solid var(--line); display: block; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 10px 0 0; font-size: 15.5px; }
+  footer { padding: 46px 0 60px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14.5px; }
+  footer .big { font: 800 26px var(--mono); color: var(--peach); }
+
+  @media (max-width: 860px) {
+    .hero, .two { grid-template-columns: 1fr; }
+    .hero { padding-top: 40px; }
+    .pair { grid-template-columns: 1fr; gap: 6px; }
+    .pair .arrow { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="logo" href="#">(•ᴥ•) boop</a>
+    <a class="link" href="#ways">Use it</a>
+    <a class="link" href="#keys">Keys</a>
+    <a class="link" href="#skip">! &amp; shortcuts</a>
+    <a class="link" href="#brains">Models</a>
+    <a class="link" href="#work">At work</a>
+    <a class="link" href="#install">Install</a>
+    <span class="spacer"></span>
+    <a class="gh" href="https://github.com/thebunnyweb/boop">GitHub ↗</a>
+  </div>
+</nav>
+
+<header class="wrap hero">
+  <div>
+    <h1>Talk to your shell.<br><span class="boop">boop</span> types it.</h1>
+    <p class="lede">Say what you want in plain English. boop shows you the exact command. You press Enter. That's the whole trick.</p>
+    <div class="install">
+      <span class="p">$</span><code id="cmd">pipx install "boop-cli[local]"</code>
+      <button id="copy" type="button">copy</button>
+    </div>
+    <div class="hint">macOS · Linux · Windows &nbsp;·&nbsp; zsh · bash · fish · PowerShell &nbsp;·&nbsp; free &amp; open source</div>
+    <div class="nose-wrap">
+      <button class="nose" id="nose" type="button" aria-label="boop the nose"></button>
+      <span id="noseText">go on, boop the nose.</span>
+    </div>
+  </div>
+  <div class="term" aria-label="boop demo">
+    <div class="bar"><span class="dot" style="background:#f38ba8"></span><span class="dot" style="background:#f9e2af"></span><span class="dot" style="background:#a6e3a1"></span><span class="title">~/code/site · zsh</span></div>
+    <pre id="screen"></pre>
+  </div>
+</header>
+
+<section id="say">
+  <div class="wrap">
+    <div class="eyebrow">Say it like you'd say it</div>
+    <h2>No flags to remember. No Stack Overflow tab.</h2>
+    <p class="sub">You know <em>what</em> you want. boop knows how your OS spells it: BSD tools on a Mac, GNU on Linux, PowerShell on Windows. And it knows where you are.</p>
+    <div class="pairs">
+      <div class="pair"><div class="say">find pdfs over 10mb in downloads</div><div class="arrow">→</div><code><span class="c-b">find</span> <span class="c-t">~/Downloads</span> <span class="c-y">-type</span> f <span class="c-y">-name</span> <span class="c-g">'*.pdf'</span> <span class="c-y">-size</span> <span class="c-o">+10M</span></code></div>
+      <div class="pair"><div class="say">undo my last commit but keep the changes</div><div class="arrow">→</div><code><span class="c-b">git</span> reset <span class="c-y">--soft</span> HEAD~1</code></div>
+      <div class="pair"><div class="say">which folders here are bigger than 500mb</div><div class="arrow">→</div><code><span class="c-b">du</span> <span class="c-y">-sm</span> <span class="c-t">*/</span> <span class="c-r">|</span> <span class="c-b">awk</span> <span class="c-g">'$1 &gt; 500'</span> <span class="c-r">|</span> <span class="c-b">sort</span> <span class="c-y">-rn</span></code></div>
+      <div class="pair"><div class="say">pdfs named naruto from my anime folder</div><div class="arrow">→</div><code><span class="c-b">find</span> <span class="c-t">~/Media/Anime</span> <span class="c-y">-iname</span> <span class="c-g">'*naruto*.pdf'</span></code></div>
+      <div class="pair"><div class="say">kill whatever is on port 3000</div><div class="arrow">→</div><div><code><span class="c-b">lsof</span> <span class="c-y">-ti</span> tcp:3000 <span class="c-r">|</span> <span class="c-b">xargs</span> kill</code><span class="flag">⚠ kills processes · type yes to run</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="ways">
+  <div class="wrap">
+    <div class="eyebrow">Four ways in</div>
+    <h2>Use it however your hands already move.</h2>
+    <p class="sub">Each opens the same little panel under your prompt. It disappears when you're done and leaves one line behind: the command you ran.</p>
+    <div class="grid">
+      <div class="card way"><div class="num">01</div><h3>Just ask</h3><p>One request, one command.</p><pre class="code">boop zip the src folder</pre></div>
+      <div class="card way"><div class="num">02</div><h3>English mode</h3><p>Stay in boop. A fresh panel after every command, and it remembers context ("now zip them"). <code>esc</code> to leave.</p><pre class="code">boop</pre></div>
+      <div class="card way"><div class="num">03</div><h3>Pipe into it</h3><p>boop peeks at the first lines; the whole stream goes to the command.</p><pre class="code">cat app.log | boop errors per hour</pre></div>
+      <div class="card way"><div class="num">04</div><h3>The hotkey</h3><p>Type English at your normal prompt, press <kbd>ctrl</kbd> <kbd>G</kbd>. It becomes the command, right there, ready to edit.</p><pre class="code">show disk usage sorted<span class="c-d">  ⌃G</span></pre></div>
+    </div>
+  </div>
+</section>
+
+<section id="keys">
+  <div class="wrap">
+    <div class="eyebrow">Keys</div>
+    <h2>Every key is <span style="color:var(--peach)">Control</span>. Never ⌘.</h2>
+    <p class="sub">Your terminal keeps ⌘ for itself (⌘C copies text in the window), so boop's keys use Control. Forget one? Type <kbd>?</kbd> in the panel.</p>
+    <div class="keys">
+      <div class="key"><kbd>⏎</kbd><span class="what">ask boop, or run the selected command</span></div>
+      <div class="key"><kbd>↑</kbd><kbd>↓</kbd><span class="what">move through answers and past runs</span></div>
+      <div class="key"><kbd>tab</kbd><span class="what">edit the command before it runs</span></div>
+      <div class="key"><kbd>ctrl</kbd><kbd>Y</kbd><span class="what">copy the selected command</span></div>
+      <div class="key"><kbd>ctrl</kbd><kbd>X</kbd><span class="what">forget a past run (it was wrong, we get it)</span></div>
+      <div class="key"><kbd>ctrl</kbd><kbd>C</kbd><span class="what">clear what you typed · on an empty line, leave</span></div>
+      <div class="key"><kbd>esc</kbd><span class="what">back one step, or leave boop</span></div>
+      <div class="key"><kbd>ctrl</kbd><kbd>G</kbd><span class="what">at your normal prompt: English → command</span></div>
+    </div>
+    <div class="callout">⌥ <b>Option+Enter</b> works as a hotkey too, but on a Mac only after you turn on <i>Use Option as Meta key</i> (Terminal → Settings → Profiles → Keyboard; iTerm2 → Profiles → Keys → Left Option: Esc+). <kbd>ctrl</kbd> <kbd>G</kbd> needs nothing.</div>
+  </div>
+</section>
+
+<section id="skip">
+  <div class="wrap">
+    <div class="eyebrow">Skip the model</div>
+    <h2>Sometimes you already know the command.</h2>
+    <p class="sub">boop is a nudge, not a gatekeeper. Two ways to go straight to the point, with no model involved. Both still pass the safety checks.</p>
+    <div class="two">
+      <div class="card"><h3><span style="color:var(--peach)">!</span> runs it as typed</h3><p>Inside English mode and need a quick <code>pwd</code>? Bang it.</p>
+<pre class="code"><span class="c-m">❯</span> !git push
+<span class="c-o">⚡</span> <span class="c-d">runs exactly as typed · no model</span></pre></div>
+      <div class="card"><h3>Your own shortcuts</h3><p>Name the commands you type every day. <code>{}</code> takes whatever comes after the name.</p>
+<pre class="code"><span class="c-d"># ~/.config/boop/config.toml</span>
+[shortcuts]
+gs    = <span class="c-g">"git status --short"</span>
+kp    = <span class="c-g">"lsof -ti tcp:{} | xargs kill"</span>
+serve = <span class="c-g">"python3 -m http.server"</span>
+
+<span class="c-d">$</span> boop kp 3000   <span class="c-d"># → lsof -ti tcp:3000 | xargs kill</span></pre></div>
+    </div>
+  </div>
+</section>
+
+<section id="folders">
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow">It knows your folders</div>
+      <h2>"my anime folder" is <code style="font-size:.8em">~/Media/Anime</code>.</h2>
+      <p class="sub">boop keeps a small index of your folder <b>names</b> (never file names, never contents), refreshed quietly once a day. When you mention a folder, the model is told where it lives. Two folders with the same name? You get a row for each.</p>
+      <pre class="code">boop --reindex     <span class="c-d"># now, instead of tonight</span></pre>
+      <p class="hint">On a Mac, give your terminal access to Desktop/Documents/Downloads (Privacy &amp; Security → Files and Folders) and boop will tell you if it couldn't look.</p>
+    </div>
+    <img class="gif" src="boop.gif" alt="boop panel finding a folder, running a command, warning on a risky one" loading="lazy">
+  </div>
+</section>
+
+<section id="brains">
+  <div class="wrap">
+    <div class="eyebrow">Bring any brain</div>
+    <h2>Your machine, your gateway, or anyone's cloud.</h2>
+    <p class="sub">One config file, <code>~/.config/boop/config.toml</code>. Pick one with <code>use = "…"</code>, or per command: <code>boop --use gemini …</code>. <code>boop --providers</code> shows what's set up.</p>
+    <div class="grid">
+      <div class="card prov"><span class="tag local">on your machine</span><h3>boop's own model</h3><p>Small, offline after one download. <code>pipx install "boop-cli[local]"</code></p></div>
+      <div class="card prov"><span class="tag">free tier</span><h3>Gemini</h3><p>37/37 on our eval with <code>gemini-3.5-flash-lite</code>, ~1s. Key from aistudio.google.com.</p></div>
+      <div class="card prov"><span class="tag local">on your machine</span><h3>Ollama · LM Studio · llama-server</h3><p>Already running a local model? Point boop at it.</p></div>
+      <div class="card prov"><span class="tag paid">key</span><h3>Claude · OpenAI · Groq · Mistral · DeepSeek · OpenRouter · Together</h3><p>Presets for all of them, plus any OpenAI-compatible URL.</p></div>
+    </div>
+<pre class="code" style="margin-top:18px">use = <span class="c-g">"gemini"</span>
+
+[providers.gemini]
+preset  = <span class="c-g">"gemini"</span>                 <span class="c-d"># model: gemini-3.5-flash-lite</span>
+api_key_cmd = <span class="c-g">"security find-generic-password -s boop-gemini -w"</span>   <span class="c-d"># Keychain, not a file</span></pre>
+    <p class="hint">Typo in the config? boop names it: <span class="mono">unknown setting 'apikey': did you mean 'api_key'?</span></p>
+  </div>
+</section>
+
+<section id="work">
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow">At work</div>
+      <h2>Corporate proxies don't scare it.</h2>
+      <p class="sub">Trusts the certificates your IT installed (Keychain / Windows store), takes an extra CA, a proxy, mutual TLS and gateway-style keys. And when something's off, <code>boop --doctor</code> tells you what, and what to change.</p>
+<pre class="code">[network]
+ca_bundle = <span class="c-g">"~/certs/corp-root.pem"</span>
+proxy     = <span class="c-g">"http://proxy.corp:8080"</span>
+
+[providers.gateway]
+preset = <span class="c-g">"openai"</span>
+base_url = <span class="c-g">"https://llm.corp.example/v1"</span>
+api_key_header = <span class="c-g">"x-api-key"</span>
+network = { client_cert = <span class="c-g">"~/certs/me.pem"</span> }</pre>
+    </div>
+    <img class="gif" src="providers.gif" alt="boop --doctor failing on a company certificate, then passing after adding ca_bundle" loading="lazy">
+  </div>
+</section>
+
+<section id="safe">
+  <div class="wrap">
+    <div class="eyebrow">Safe by default</div>
+    <h2>Nothing runs that you didn't see.</h2>
+    <div class="grid">
+      <div class="card"><h3>👀 Always shown first</h3><p>Every command sits in the panel until you press Enter. Edit it with <kbd>tab</kbd>.</p></div>
+      <div class="card"><h3>✋ Risky means "yes"</h3><p>Deleting, overwriting, force-pushing, sudo, killing processes: you type the word <code>yes</code>. Those checks are plain rules, not the model.</p></div>
+      <div class="card"><h3>✈️ Works offline</h3><p>With the local model, nothing leaves your machine. <code>boop --download</code> once, then unplug.</p></div>
+      <div class="card"><h3>🧹 Forgets on request</h3><p><kbd>ctrl</kbd> <kbd>X</kbd> one past run, or <code>boop --clear-history</code> for all of them.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="eyebrow">Install</div>
+    <h2>Two minutes, then forget about it.</h2>
+    <div class="two">
+<pre class="code"><span class="c-d"># 1. install (pick one)</span>
+pipx install <span class="c-g">"boop-cli[local]"</span>   <span class="c-d"># with boop's own model</span>
+pipx install boop-cli             <span class="c-d"># bring your own model</span>
+
+<span class="c-d"># 2. shell integration: cd sticks, hotkey works</span>
+echo <span class="c-g">'eval "$(boop --init zsh)"'</span> &gt;&gt; ~/.zshrc
+
+<span class="c-d"># 3. check everything</span>
+boop --doctor</pre>
+      <div>
+        <details><summary>bash, fish or PowerShell?</summary><p>bash: <code>eval "$(boop --init bash)"</code> in <code>~/.bashrc</code> · fish: <code>boop --init fish | source</code> in <code>config.fish</code> · PowerShell: <code>Invoke-Expression (&amp; boop --init powershell | Out-String)</code> in <code>$PROFILE</code>.</p></details>
+        <details><summary>The [local] install fails on my Mac</summary><p>llama.cpp compiles on install: run <code>xcode-select --install</code> and try again. Or install plain <code>boop-cli</code> and use Gemini's free tier or Ollama.</p></details>
+        <details><summary>It gave me a wrong command</summary><p>It happens: small models are fast, not perfect. You saw it before it ran. <kbd>ctrl</kbd> <kbd>X</kbd> it, rephrase, or switch to a stronger model with <code>boop --use …</code>.</p></details>
+        <details><summary>Does it send my files anywhere?</summary><p>Never file contents. The model sees your request, your OS and shell, the current folder's path and the names in it. With the local model, not even that leaves your machine.</p></details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="big">(•ᴥ•) boop</div>
+    <p>MIT licensed · <a href="https://github.com/thebunnyweb/boop">github.com/thebunnyweb/boop</a> · <a href="https://pypi.org/project/boop-cli/">pypi.org/project/boop-cli</a> · examples derived from <a href="https://github.com/tldr-pages/tldr">tldr-pages</a> (CC BY 4.0)</p>
+  </div>
+</footer>
+
+<script>
+  // ---- copy the install line ----
+  document.getElementById("copy").addEventListener("click", async (e) => {
+    try { await navigator.clipboard.writeText(document.getElementById("cmd").textContent); e.target.textContent = "copied ✓"; }
+    catch { e.target.textContent = "⌘C it"; }
+    setTimeout(() => (e.target.textContent = "copy"), 1600);
+  });
+
+  // ---- boop the nose ----
+  const lines = ["boop!", "*happy tail noises*", "again!", "you found the secret feature.", "boop boop.",
+                 "ok that's enough. (it isn't)", "(•ᴥ•)", "10/10 would boop again"];
+  let n = 0;
+  const nose = document.getElementById("nose"), noseText = document.getElementById("noseText");
+  nose.addEventListener("click", () => {
+    noseText.textContent = lines[n++ % lines.length];
+    nose.classList.add("booped"); setTimeout(() => nose.classList.remove("booped"), 150);
+    const r = nose.getBoundingClientRect(), h = document.createElement("span");
+    h.className = "heart"; h.textContent = ["💛", "🧡", "💜", "🐾"][n % 4];
+    h.style.left = (r.left + window.scrollX + 14) + "px"; h.style.top = (r.top + window.scrollY - 6) + "px";
+    document.body.appendChild(h); setTimeout(() => h.remove(), 1000);
+  });
+
+  // ---- the demo terminal types itself ----
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function colour(cmd) {                       // the same idea as boop's own highlighter
+    let first = true;
+    return cmd.split(/(\s+|\|)/).map((t) => {
+      if (!t.trim()) return t;
+      if (t === "|" || t === "&&" || t === ">") { first = true; return `<span class="c-r">${esc(t)}</span>`; }
+      let c = "";
+      if (first) { c = "c-b"; first = false; }
+      else if (t.startsWith("-")) c = "c-y";
+      else if (/^['"]/.test(t)) c = "c-g";
+      else if (/[~\/]/.test(t)) c = "c-t";
+      else if (/^\+?\d+[kMG]?$/.test(t)) c = "c-o";
+      return c ? `<span class="${c}">${esc(t)}</span>` : esc(t);
+    }).join("");
+  }
+  const demos = [
+    { ask: "find pdfs over 10mb in downloads", cmd: "find ~/Downloads -type f -name '*.pdf' -size +10M",
+      why: "Finds PDF files larger than 10 MB in Downloads.", out: ["/Users/sam/Downloads/thesis-final.pdf", "/Users/sam/Downloads/scan-2026.pdf"] },
+    { ask: "undo my last commit but keep the changes", cmd: "git reset --soft HEAD~1",
+      why: "Undoes the last commit and keeps its changes staged.", out: [] },
+    { ask: "kill whatever is on port 3000", cmd: "lsof -ti tcp:3000 | xargs kill", risky: "kills processes",
+      why: "Stops the process listening on port 3000.", out: [] },
+    { ask: "!pwd", cmd: "pwd", bang: true, why: "runs exactly as typed", out: ["/Users/sam/code/site"] },
+  ];
+  const screen = document.getElementById("screen"), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function panel(typed, body, foot) {
+    return `<span class="c-d">╭─</span> <span class="c-o">boop</span> <span class="c-d">────────────── ~/code/site · zsh ─╮</span>\n` +
+           `<span class="c-m">❯</span> ${typed}\n${body}\n<span class="c-d">╰─</span> ${foot}`;
+  }
+  const pill = (k, l) => `<span style="background:#45475a;color:#cdd6f4"> ${k} </span> <span class="c-d">${l}</span>  `;
+  async function play() {
+    let history = "";
+    for (;;) for (const d of demos) {
+      for (let i = 0; i <= d.ask.length; i++) {
+        screen.innerHTML = history + panel(esc(d.ask.slice(0, i)) + '<span class="cursor"></span>',
+          `<span class="c-d">type what you want · ↑↓ recent</span>\n\n`, pill("⏎", "ask") + pill("?", "keys"));
+        await sleep(reduce ? 0 : 34 + Math.random() * 40);
+      }
+      await sleep(350);
+      if (!d.bang) for (const s of ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"]) {
+        screen.innerHTML = history + panel(esc(d.ask), `<span class="c-m">${s}</span> <span class="c-d">asking</span> gemini-3.5-flash-lite\n\n`, pill("⏎", "ask"));
+        await sleep(reduce ? 0 : 90);
+      }
+      const head = d.bang ? `<span class="c-o">⚡</span> <span class="c-d">runs exactly as typed · no model</span>` :
+                            `<span class="c-g">✦</span> gemini-3.5-flash-lite <span class="c-d">· 0.9s</span>`;
+      const warn = d.risky ? `\n<span class="c-r">⚠ ${d.risky}</span>` : "";
+      screen.innerHTML = history + panel(esc(d.ask),
+        `${head}\n<span class="c-m">▌</span> ${colour(d.cmd)}\n<span class="c-d">${esc(d.why)}</span>${warn}`,
+        d.risky ? pill("type yes ⏎", "run") + pill("esc", "back") : pill("⏎", "run") + pill("tab", "edit") + pill("ctrl Y", "copy"));
+      await sleep(reduce ? 1200 : 2100);
+      if (d.risky) { await sleep(400); continue; }
+      history += `<span class="c-m">❯</span> ${colour(d.cmd)}\n` + d.out.map((o) => esc(o) + "\n").join("");
+      const keep = history.split("\n"); if (keep.length > 7) history = keep.slice(-7).join("\n");
+      screen.innerHTML = history + '<span class="c-t">~/code/site</span> <span class="c-m">❯</span> <span class="cursor"></span>';
+      await sleep(reduce ? 600 : 1100);
+    }
+  }
+  play();
+</script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 Say what you want in plain English. boop shows you the command. Press Enter to run it.
 
+**Docs & demo: [thebunnyweb.github.io/boop](https://thebunnyweb.github.io/boop)**
+
 ![boop in a terminal](https://raw.githubusercontent.com/thebunnyweb/boop/main/docs/boop.gif)
 
 ```console

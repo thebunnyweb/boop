@@ -84,6 +84,9 @@ def _trust_context(net: Network) -> ssl.SSLContext:
         if not os.path.exists(extra):
             raise NetError(f"CA bundle {extra} does not exist (network.ca_bundle / SSL_CERT_FILE)")
         ctx = ssl.create_default_context(cafile=extra)
+        # Python 3.13+ checks strictly (RFC 5280), which rejects the certificates many corporate proxies and
+        # internal CAs mint (e.g. no Authority Key Identifier). The chain and hostname are still verified.
+        ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
         public = _certifi()
         if public:
             ctx.load_verify_locations(cafile=public)

@@ -74,6 +74,11 @@ def clean(monkeypatch, tmp_path):
     monkeypatch.setenv("BOOP_CONFIG", str(tmp_path / "config.toml"))
 
 
+def _openssl3():
+    out = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout
+    return out.startswith("OpenSSL 3")
+
+
 @pytest.fixture(scope="module")
 def certs(tmp_path_factory):
     """A private CA and a certificate for 127.0.0.1 signed by it, like a corporate proxy's."""
@@ -85,12 +90,15 @@ def certs(tmp_path_factory):
         "-subj", "/CN=Boop Test Root CA/O=Boop Corp", "-addext", "basicConstraints=critical,CA:TRUE",
         "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=127.0.0.1")
-    (d / "ext.cnf").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\n")
+    # like many corporate proxies (and anything macOS's LibreSSL signs): no key identifiers, which Python 3.13's
+    # strict checks reject unless boop relaxes them for a ca_bundle
+    no_ids = "subjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n" if _openssl3() else ""
+    (d / "ext.cnf").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\n" + no_ids)
     run("x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "srv.pem",
         "-days", "2", "-extfile", "ext.cnf")
     # a client certificate, as a company issues for mutual TLS
     run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "me.key", "-out", "me.csr", "-subj", "/CN=sam")
-    (d / "client.cnf").write_text("extendedKeyUsage=clientAuth\n")
+    (d / "client.cnf").write_text("extendedKeyUsage=clientAuth\n" + no_ids)
     run("x509", "-req", "-in", "me.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "me.pem",
         "-days", "2", "-extfile", "client.cnf")
     return d

@@ -7,6 +7,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+from pathlib import Path
 import threading
 
 import pytest
@@ -116,7 +117,7 @@ def test_presets_config_and_precedence(monkeypatch):
 
 def test_keys_from_env_and_command(monkeypatch):
     write_config('[providers.a]\npreset = "openai"\nmodel = "x"\n'
-                 f'[providers.b]\npreset = "openai"\nmodel = "x"\napi_key_cmd = "{sys.executable} -c \'print(123456789)\'"\n')
+                 f'[providers.b]\npreset = "openai"\nmodel = "x"\napi_key_cmd = "{Path(sys.executable).as_posix()} -c \\"print(123456789)\\""\n')
     assert cfg.check(cfg.provider("a")) == ["providers.a: no API key ($OPENAI_API_KEY is empty)"]
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     assert cfg.provider("a").api_key == "sk-test" and cfg.check(cfg.provider("a")) == []
@@ -316,11 +317,11 @@ def test_cli_providers_and_doctor(tmp_path):
     srv, url = serve(Api)
     try:
         cfg.config_path().write_text(f'use = "mine"\n[providers.mine]\nbase_url = "{url}/v1"\nmodel = "m"\n')
-        env = {**os.environ, "BOOP_CONFIG": str(cfg.config_path()), "PYTHONPATH": os.getcwd()}
+        env = {**os.environ, "BOOP_CONFIG": str(cfg.config_path()), "PYTHONPATH": os.getcwd(), "PYTHONIOENCODING": "utf-8"}
         env.pop("BOOP_BACKEND", None)
-        r = subprocess.run([sys.executable, "-m", "boop.cli", "--providers"], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, "-m", "boop.cli", "--providers"], capture_output=True, text=True, encoding="utf-8", env=env)
         assert r.returncode == 0 and "● mine" in r.stdout and "anthropic" in r.stdout
-        r = subprocess.run([sys.executable, "-m", "boop.cli", "--doctor"], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, "-m", "boop.cli", "--doctor"], capture_output=True, text=True, encoding="utf-8", env=env)
         import re
         assert r.returncode == 0 and re.search(r"✓ answer\s+wc -l < notes.txt", r.stdout), r.stdout + r.stderr
     finally:
@@ -342,8 +343,8 @@ def test_mutual_tls_gateway(certs):
 
 def test_mutual_tls_from_the_config_file(certs):
     write_config(f'[providers.gw]\npreset = "openai"\nbase_url = "https://x/v1"\nmodel = "m"\napi_key = "k"\n'
-                 f'network = {{ client_cert = "{certs / "me.pem"}", client_key = "{certs / "me.key"}" }}\n'
-                 f'[network]\nca_bundle = "{certs / "ca.pem"}"\n')
+                 f'network = {{ client_cert = \'{certs / "me.pem"}\', client_key = \'{certs / "me.key"}\' }}\n'
+                 f"[network]\nca_bundle = '{certs / 'ca.pem'}'\n")
     p = cfg.provider("gw")
     assert p.network.client_cert.endswith("me.pem") and p.network.ca_bundle.endswith("ca.pem")   # merged, not replaced
     write_config('[providers.gw]\npreset = "openai"\nmodel = "m"\napi_key = "k"\n'

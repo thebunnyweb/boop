@@ -1,5 +1,8 @@
 """The folder index: build it on a fake home, then look up the folders requests talk about."""
 import os
+import sys
+
+import pytest
 
 from boop import index
 from boop.context import Context
@@ -24,6 +27,7 @@ def test_build_skips_hidden_junk_and_system_folders(tmp_path, monkeypatch):
     assert not any("node_modules" in p or ".config" in p or "Library" in p for p in paths)
 
 
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="Windows shows full paths, not ~/...")
 def test_lookup_finds_folders_by_name(tmp_path, monkeypatch):
     home = fake_home(tmp_path)
     monkeypatch.setenv("BOOP_INDEX_ROOTS", str(home))

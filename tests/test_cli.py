@@ -64,7 +64,8 @@ def test_init_scripts():
         assert r.returncode == 0 and needle in r.stdout, sh
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+@pytest.mark.skipif(not shutil.which("bash") or sys.platform.startswith("win"),
+                    reason="needs bash (on Windows, bash.exe is the WSL launcher)")
 def test_bash_integration_runs_in_the_current_shell(tmp_path):
     """The whole point of the shell function: `cd` sticks and the command lands in history."""
     bin_dir = tmp_path / "bin"

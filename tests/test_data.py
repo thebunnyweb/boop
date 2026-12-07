@@ -47,6 +47,7 @@ def test_teacher_requests_must_mention_every_value():
     assert teach.parse('blah {"requests": ["a b c"]} blah') == ["a b c"]
 
 
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="the templates are POSIX shell commands")
 def test_every_synthetic_template_really_works_on_this_machine(tmp_path):
     """Each template is executed in a sandbox; a broken one would teach the model a wrong command."""
     rng = random.Random(3)

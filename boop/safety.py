@@ -36,7 +36,7 @@ _POSIX = [
 _WINDOWS = [
     (r"\b(Remove-Item|ri|rm|rmdir|rd|del|erase)\b", "deletes files"),
     (r"\bformat\s+[a-z]:|\bFormat-Volume\b|\bdiskpart\b|\bClear-Disk\b", "formats a disk"),
-    (r"\b(Stop-Process|taskkill)\b", "kills processes"),
+    (r"\b(Stop-Process|taskkill|kill|spps)\b", "kills processes"),
     (r"\b(Restart-Computer|Stop-Computer|shutdown)\b", "shuts down or restarts the machine"),
     (r"\bSet-ExecutionPolicy\b", "changes the script execution policy"),
     (r"\breg\s+delete\b|\bRemove-ItemProperty\b", "deletes registry entries"),

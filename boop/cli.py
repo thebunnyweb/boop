@@ -249,6 +249,11 @@ def english_mode_step(shell: str, out: str | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):   # a Windows pipe is cp1252: show ? for a symbol it lacks, never crash
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(prog="boop", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("words", nargs=argparse.REMAINDER, help="what you want, in plain English")
     ap.add_argument("--request", help="the request as one argument (used by the hotkeys)")

@@ -47,10 +47,10 @@ _BREAK = _PREPS | _OWNERS | _STOP | _VERBS | _NOUNS
 
 
 def state_dir() -> Path:
-    if sys.platform.startswith("win"):
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    else:
-        base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    """Same place as the history: $XDG_STATE_HOME if set (any OS), else %LOCALAPPDATA% or ~/.local/state."""
+    base = os.environ.get("XDG_STATE_HOME") \
+        or (os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local") if sys.platform.startswith("win")
+            else str(Path.home() / ".local" / "state"))
     return Path(base) / "boop"
 
 

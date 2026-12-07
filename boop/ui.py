@@ -50,6 +50,9 @@ class Terminal:
 
     @staticmethod
     def available() -> bool:
+        """BOOP_NO_TTY=1: nobody is at the keyboard (CI, cron), even where a console exists (Windows runners)."""
+        if os.environ.get("BOOP_NO_TTY"):
+            return False
         try:
             Terminal().close()
             return True

@@ -114,7 +114,8 @@ def _in_a_terminal(args, keys, env, cwd):
 
 
 def _pty_env(tmp_path, **extra):
-    return {**os.environ, "BOOP_BACKEND": "fake", "BOOP_FAKE": json.dumps(FAKE), "BOOP_SESSION": "pty",
+    env = {k: v for k, v in os.environ.items() if k != "BOOP_NO_TTY"}     # these tests do have a terminal
+    return {**env, "BOOP_BACKEND": "fake", "BOOP_FAKE": json.dumps(FAKE), "BOOP_SESSION": "pty",
             "TERM": "xterm-256color", "XDG_STATE_HOME": str(tmp_path / "state"), "PYTHONPATH": os.getcwd(), **extra}
 
 

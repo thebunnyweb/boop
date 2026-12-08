@@ -145,8 +145,8 @@ def explain(exc: BaseException, url: str, net: Network) -> str:
         return f"TLS certificate check failed for {host} ({getattr(reason, 'verify_message', text)}). {how}" \
                f" Trusting: {trust_source(net)}. Run `boop --doctor` for details."
     words = text.lower().replace("_", " ")              # TLSV13_ALERT_CERTIFICATE_REQUIRED, "certificate required"…
-    hung_up = url.startswith("https") and (isinstance(reason, (ConnectionResetError, ssl.SSLEOFError))
-                                           or "reset by peer" in words or "eof occurred" in words)
+    hung_up = url.startswith("https") and (isinstance(reason, (ConnectionResetError, BrokenPipeError, ssl.SSLEOFError))
+                                           or any(w in words for w in ("reset by peer", "eof occurred", "broken pipe")))
     if "certificate required" in words or (hung_up and not net.client_cert) or (
             not net.client_cert and any(w in words for w in ("handshake failure", "bad certificate", "certificate unknown"))):
         # a server that wants mutual TLS refuses in one of these ways, depending on TLS version and timing

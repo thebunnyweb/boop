@@ -451,3 +451,13 @@ def test_gemini_preset_works_without_naming_a_model():
     write_config('use = "g"\n[providers.g]\npreset = "gemini"\napi_key = "k"\n')
     p = cfg.active()
     assert p.model and cfg.check(p) == []
+
+
+def test_every_way_a_gateway_refuses_a_missing_client_certificate():
+    """TLS 1.3 sends the refusal after the handshake, so it shows up as whatever the next socket call hits:
+    a reset, an EOF, or (macOS) a broken pipe while sending the request."""
+    import urllib.error
+    from boop.net import Network, explain
+    for err in (ConnectionResetError(54, "Connection reset by peer"), BrokenPipeError(32, "Broken pipe"),
+                ssl.SSLEOFError(8, "EOF occurred in violation of protocol")):
+        assert "client certificate" in explain(urllib.error.URLError(err), "https://gw.corp/v1", Network())

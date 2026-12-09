@@ -103,6 +103,25 @@ when there's no prebuilt wheel for your platform: on macOS that needs the Xcode 
 `pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu`.
 No compiler at all? Install plain `boop-cli` and point it at Ollama or a provider (below).
 
+Then choose the model. The first time you run boop it asks; run it again any time with:
+
+```bash
+boop --setup
+```
+
+It finds model servers already running on your machine (Ollama, LM Studio, MTPLX, vLLM, llama.cpp, Jan),
+lists their models, and also offers boop's own offline model and the cloud providers (Gemini's free tier, OpenAI,
+Claude, OpenRouter, Groq). It tries your pick on a real request and saves it; the rest of your config is kept.
+API keys you paste go into the macOS Keychain (elsewhere: the config file, readable only by you).
+
+```
+pick one
+   1  MTPLX · http://127.0.0.1:8000/v1 · 2 models
+   2  boop's own small model · offline, about 1 GB download, needs boop-cli[local]
+   3  Gemini (free tier) · needs an API key
+   …
+```
+
 Then add the shell integration. It lets `cd`, `export` and history work, and adds the hotkey:
 
 | Shell | Add this line to | Line |
@@ -135,7 +154,7 @@ llama-server work offline too (`boop --use ollama`); cloud providers of course n
 
 ## Use a different model (any provider)
 
-boop's own small model runs locally by default. To use something else, run `boop --init-config` and edit
+`boop --setup` handles the common cases. To set things up by hand, run `boop --init-config` and edit
 `~/.config/boop/config.toml` (`%APPDATA%\boop\config.toml` on Windows):
 
 ```toml

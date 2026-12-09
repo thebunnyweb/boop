@@ -271,7 +271,7 @@ serve = <span class="c-g">"python3 -m http.server"</span>
   <div class="wrap">
     <div class="eyebrow">Bring any brain</div>
     <h2>Your machine, your gateway, or anyone's cloud.</h2>
-    <p class="sub">One config file, <code>~/.config/boop/config.toml</code>. Pick one with <code>use = "…"</code>, or per command: <code>boop --use gemini …</code>. <code>boop --providers</code> shows what's set up.</p>
+    <p class="sub"><code>boop --setup</code> finds what's running on your machine and asks. Or one config file, <code>~/.config/boop/config.toml</code>: pick with <code>use = "…"</code>, or per command: <code>boop --use gemini …</code>. <code>boop --providers</code> shows what's set up.</p>
     <div class="grid">
       <div class="card prov"><span class="tag local">on your machine</span><h3>boop's own model</h3><p>Small, offline after one download. <code>pipx install "boop-cli[local]"</code></p></div>
       <div class="card prov"><span class="tag">free tier</span><h3>Gemini</h3><p>37/37 on our eval with <code>gemini-3.5-flash-lite</code>, ~1s. Key from aistudio.google.com.</p></div>
@@ -329,11 +329,11 @@ network = { client_cert = <span class="c-g">"~/certs/me.pem"</span> }</pre>
 pipx install <span class="c-g">"boop-cli[local]"</span>   <span class="c-d"># with boop's own model</span>
 pipx install boop-cli             <span class="c-d"># bring your own model</span>
 
-<span class="c-d"># 2. shell integration: cd sticks, hotkey works</span>
-echo <span class="c-g">'eval "$(boop --init zsh)"'</span> &gt;&gt; ~/.zshrc
+<span class="c-d"># 2. pick the model: finds Ollama, LM Studio, MTPLX… on your Mac</span>
+boop --setup
 
-<span class="c-d"># 3. check everything</span>
-boop --doctor</pre>
+<span class="c-d"># 3. shell integration: cd sticks, hotkey works</span>
+echo <span class="c-g">'eval "$(boop --init zsh)"'</span> &gt;&gt; ~/.zshrc</pre>
       <div>
         <details><summary>bash, fish or PowerShell?</summary><p>bash: <code>eval "$(boop --init bash)"</code> in <code>~/.bashrc</code> · fish: <code>boop --init fish | source</code> in <code>config.fish</code> · PowerShell: <code>Invoke-Expression (&amp; boop --init powershell | Out-String)</code> in <code>$PROFILE</code>.</p></details>
         <details><summary>The [local] install fails on my Mac</summary><p>llama.cpp compiles on install: run <code>xcode-select --install</code> and try again. Or install plain <code>boop-cli</code> and use Gemini's free tier or Ollama.</p></details>

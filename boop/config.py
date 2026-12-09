@@ -274,7 +274,8 @@ def _is_remote(p: Provider) -> bool:
     return host not in ("localhost", "127.0.0.1", "::1", "0.0.0.0") and bool(host)
 
 
-STARTER = '''# boop configuration. Pick a provider with `use`, or per run: boop --use NAME …
+STARTER = '''# boop configuration. `boop --setup` picks a provider for you (it finds local servers like Ollama,
+# LM Studio, MTPLX). Or pick one here with `use`, or per run: boop --use NAME …
 # Built-in presets: local, ollama, lmstudio, llama-server, openai, anthropic, gemini, openrouter, groq,
 # mistral, deepseek, together, azure. A [providers.X] table can start from one with preset = "…".
 

@@ -51,6 +51,25 @@ def _load_backend():
     return _backend
 
 
+def _try_provider(shell: str) -> str:
+    """For boop --setup: the command the chosen provider gives for a sample request."""
+    global _backend
+    from .setup import TEST_REQUEST
+    _backend = None                                  # a fresh backend for whatever was just chosen
+    try:
+        ans = answer(TEST_REQUEST, shell)
+    finally:
+        _clear(None)                                 # the "thinking…" status
+    if not ans.command:
+        raise RuntimeError(ans.explanation or "no command came back")
+    return ans.command
+
+
+def setup(shell: str) -> int:
+    from .setup import run
+    return run(test=lambda: _try_provider(shell))
+
+
 def _status(term, text: str) -> None:
     if term:
         term.write(text, end="")
@@ -261,7 +280,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-y", "--yes", action="store_true", help="run without asking (risky commands still ask)")
     ap.add_argument("-x", "--explain", metavar="COMMAND", help="explain a command in plain English")
     ap.add_argument("--shell", help="zsh | bash | fish | powershell | cmd (default: detected)")
-    ap.add_argument("--init", metavar="SHELL", help="print the shell integration for zsh/bash/fish/powershell")
+    ap.add_argument("--init", metavar="SHELL", nargs="?", const="",
+                    help="print the shell integration for zsh/bash/fish/powershell; with no shell: same as --setup")
+    ap.add_argument("--setup", action="store_true",
+                    help="choose the model: finds Ollama, LM Studio, MTPLX… running here, or a cloud provider")
     ap.add_argument("--forget", action="store_true", help="clear what boop remembers from this session")
     ap.add_argument("--clear-history", action="store_true",
                     help="forget every past run (what the panel suggests) and this session's memory")
@@ -277,6 +299,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--banner", action="store_true", help=argparse.SUPPRESS)   # old shell scripts pass it
     a = ap.parse_args(argv)
 
+    if a.setup or a.init == "":
+        return setup(detect_shell(a.shell))
     if a.init:
         from .shells import init_script
         print(init_script(a.init))
@@ -322,6 +346,13 @@ def main(argv: list[str] | None = None) -> int:
             print("boop: " + hint, end="", file=sys.stderr)
         return 0
     shell = detect_shell(a.shell)
+    if not (a.print or a.explain):
+        from .setup import first_run
+        if first_run():                              # no config yet: ask, instead of quietly downloading a model
+            code = setup(shell)
+            if code:
+                return code
+            print()
 
     try:
         if a.explain:

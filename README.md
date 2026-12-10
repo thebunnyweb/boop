@@ -8,16 +8,17 @@ Say what you want in plain English. boop shows you the command. Press Enter to r
 
 ```console
 $ boop find pdfs over 10mb in downloads
-╭─ boop ─────────────────────────────────────────────── ~/code/site · zsh ─╮
-│ ❯ find pdfs over 10mb in downloads                                       │
-│ ✦ boop · 0.8s  2 past ────────────────────────────────────────────────── │
-│ ▌ find ~/Downloads -type f -name '*.pdf' -size +10M                      │
-│   find . -name '*.pdf'                              list pdfs in here    │
-│   du -sh ~/Downloads/*.pdf                          how big are my pdfs  │
-│                                                                          │
-│ ──────────────────────────────────────────────────────────────────────── │
-│ Finds PDF files bigger than 10 MB in Downloads.                          │
-╰─ ⏎ run  ⇥ edit  ^Y copy  esc quit ───────────────────────────────────────╯
+  ❯ find pdfs over 10mb in downloads
+
+  ✦ find ~/Downloads -type f -name '*.pdf' -size +10M
+    PDFs bigger than 10 MB in Downloads
+    qwen2.5-coder · 0.8s
+
+  from your history
+  ↺ find . -name '*.pdf'                                  list pdfs in here
+  ↺ du -sh ~/Downloads/*.pdf                            how big are my pdfs
+
+  ⏎ run   ⇥ edit   ^Y copy   esc quit                           ~/code/site
 ```
 
 The panel opens under your prompt and disappears when you're done, leaving one line: `❯ the command`.
@@ -104,6 +105,9 @@ when there's no prebuilt wheel for your platform: on macOS that needs the Xcode 
 No compiler at all? Install plain `boop-cli` and point it at Ollama or a provider (below).
 
 Then choose the model. The first time you run boop it asks; run it again any time with:
+
+![boop setup finding a local MTPLX server, picking a model, then answering in the panel](https://raw.githubusercontent.com/thebunnyweb/boop/main/docs/setup.gif)
+
 
 ```bash
 boop --setup
@@ -210,6 +214,41 @@ network = { client_cert = "~/certs/me.pem", client_key = "~/certs/me.key" }   # 
 real request, and says what to change when something fails.
 
 ![providers, a corporate CA and boop --doctor](https://raw.githubusercontent.com/thebunnyweb/boop/main/docs/providers.gif)
+
+### Reasoning models (Qwen3, DeepSeek-R1, QwQ, gpt-oss…)
+
+They think out loud before answering: slow, and the thinking can use up the reply before any command comes out.
+On a local server boop asks them not to (`enable_thinking: false`, which vLLM, MTPLX, mlx-lm and llama.cpp
+understand) and gives them 4096 tokens. `boop --setup` spots a thinking model and asks. By hand:
+
+```toml
+[providers.mtplx]
+preset = "openai"
+base_url = "http://127.0.0.1:8000/v1"
+model = "qwen3.6-35b-a3b"
+thinking = false                              # answer straight away (the default on local servers)
+# thinking = true                             # let it think: 8192 tokens of room
+# max_tokens = 16384                          # or set the room yourself
+# extra_body = { reasoning_effort = "low" }   # anything else your server takes, sent with every request
+```
+
+### When an answer looks wrong: `--debug`
+
+```bash
+boop --debug -p check my commits from yesterday
+```
+```
+── boop debug ──────────────────────────────────────────────────
+  provider mtplx (openai) · qwen3.6-35b-a3b · http://127.0.0.1:8000/v1/chat/completions
+  sent     temperature=0 · max_tokens=4096 · response_format={"type": "json_object"} · chat_template_kwargs=…
+  took     41.2s · finish: length  ← ran out of max_tokens · thinking: 14,210 chars (a reasoning model)
+  reply    ''
+  parsed   no command: the model was still thinking when it hit its limit …
+  log      ~/.local/state/boop/debug.log
+```
+
+Every exchange (the prompt, the settings sent, the raw reply, timing) also goes to `debug.log`; `BOOP_DEBUG=1` keeps
+it on, panel included. Keys are never logged.
 
 ## How good is it?
 

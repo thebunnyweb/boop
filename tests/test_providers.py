@@ -461,3 +461,76 @@ def test_every_way_a_gateway_refuses_a_missing_client_certificate():
     for err in (ConnectionResetError(54, "Connection reset by peer"), BrokenPipeError(32, "Broken pipe"),
                 ssl.SSLEOFError(8, "EOF occurred in violation of protocol")):
         assert "client certificate" in explain(urllib.error.URLError(err), "https://gw.corp/v1", Network())
+
+
+def test_local_thinking_models_are_asked_not_to_think_and_their_thoughts_are_ignored():
+    """Qwen3-style models on MTPLX / vLLM / mlx-lm: no thinking please; and if they think anyway, skip it."""
+    from boop.prompt import parse_answer
+    srv, url = serve(Api)
+    try:
+        p = cfg.Provider(name="mtplx", type="openai", base_url=url + "/v1", model="qwen3")
+        assert json.loads(OpenAICompatible(p).generate(MSGS)) == ANSWER
+        body = Api.seen[-1]["body"]
+        assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 4096
+        Api.reject = {"chat_template_kwargs"}           # a server that doesn't know it: dropped, asked again
+        assert json.loads(OpenAICompatible(p).generate(MSGS)) == ANSWER
+        assert "chat_template_kwargs" not in Api.seen[-1]["body"]
+    finally:
+        srv.shutdown()
+    thought = '<think>maybe {"command": "rm -rf /"}? no.</think>\n{"command": "git log --since=yesterday", "explanation": "x"}'
+    assert parse_answer(thought).command == "git log --since=yesterday"
+    cut = parse_answer("<think>still thinking when the tokens ran out")
+    assert cut.command == "" and "reasoning model" in cut.explanation       # says why, not just "no command"
+    assert "empty answer" in parse_answer("").explanation
+    assert "another way" in parse_answer('{"command": "", "explanation": ""}').explanation
+    assert parse_answer('{"command": "", "explanation": "that needs sudo"}').explanation == "that needs sudo"
+
+
+def test_thinking_settings_reach_the_request():
+    srv, url = serve(Api)
+    try:
+        base = url + "/v1"
+        think = cfg.provider("t", {"providers": {"t": {"preset": "openai", "base_url": base, "model": "qwen3",
+                                                        "thinking": True}}})
+        OpenAICompatible(think).generate(MSGS)
+        body = Api.seen[-1]["body"]
+        assert "chat_template_kwargs" not in body and body["max_tokens"] == 8192
+        mine = cfg.provider("m", {"providers": {"m": {"preset": "openai", "base_url": base, "model": "qwen3",
+                                                       "max_tokens": 2000, "extra_body": {"reasoning_effort": "low"}}}})
+        OpenAICompatible(mine).generate(MSGS)
+        body = Api.seen[-1]["body"]
+        assert body["max_tokens"] == 2000 and body["reasoning_effort"] == "low"
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    finally:
+        srv.shutdown()
+    with pytest.raises(cfg.ConfigError, match="true or false"):
+        cfg.provider("x", {"providers": {"x": {"preset": "ollama", "thinking": "no"}}})
+
+
+def test_debug_mode_shows_a_reasoning_model_running_out_of_room(tmp_path, monkeypatch, capsys):
+    """The case that started it: the reply is empty because the model spent max_tokens thinking."""
+    from boop import debug
+
+    class Thinker(Api):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._send(200, {"choices": [{"finish_reason": "length",
+                                          "message": {"content": "", "reasoning_content": "hmm " * 900}}]})
+    srv, url = serve(Thinker)
+    monkeypatch.setenv("BOOP_DEBUG", "1")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    debug._this_run.clear()
+    try:
+        write_config(f'use = "mtplx"\n[providers.mtplx]\npreset = "openai"\nbase_url = "{url}/v1"\nmodel = "qwen3"\n')
+        from boop import cli
+        cli._backend = None
+        assert cli.main(["-p", "--shell", "bash", "my commits from yesterday"]) == 1
+        debug.report()
+    finally:
+        srv.shutdown()
+        cli._backend = None
+    err = capsys.readouterr().err
+    assert "finish: length  ← ran out of max_tokens" in err and "thinking: 3,600 chars" in err
+    assert "enable_thinking" in err and "reply    ''" in err and "still thinking when it hit its limit" in err
+    assert (tmp_path / "boop" / "debug.log").exists() and "Authorization" not in (tmp_path / "boop" / "debug.log").read_text()
+

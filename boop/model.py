@@ -27,6 +27,8 @@ DEFAULT_MODEL, DEFAULT_FILE = (OWN_MODEL, OWN_FILE) if USE_OWN_MODEL else (
     "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q8_0.gguf")   # ~1.9 GB
 MAX_TOKENS = 256
 REMOTE_MAX_TOKENS = 1024       # hosted reasoning models spend tokens before answering
+LOCAL_MAX_TOKENS = 4096        # your own server: tokens cost nothing, a thinking model needs room
+THINKING_MAX_TOKENS = 8192     # thinking = true: the reasoning comes out of the same budget
 
 
 class Backend:
@@ -134,7 +136,18 @@ class OpenAICompatible(Backend):
                 "response_format": {"type": "json_object"}}
         if self.p.type != "azure":
             body["model"] = self.p.model
-        for _ in range(4):
+        local = not cfg._is_remote(self.p)
+        thinking = self.p.thinking
+        if thinking is False or (thinking is None and local):
+            # Qwen3-style models think out loud first: slow, and it can use up max_tokens before the answer.
+            # vLLM, MTPLX, mlx-lm and llama.cpp take this; a server that doesn't gets it dropped below.
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        if local or thinking:
+            body["max_tokens"] = THINKING_MAX_TOKENS if thinking else LOCAL_MAX_TOKENS
+        if self.p.max_tokens:
+            body["max_tokens"] = self.p.max_tokens
+        body.update(self.p.extra_body)
+        for _ in range(5):
             try:
                 out = post_json(self.url, body, headers=self.headers, net=self.p.network)
                 break
@@ -148,10 +161,23 @@ class OpenAICompatible(Backend):
                     body["max_completion_tokens"] = body.pop("max_tokens")
                 elif "temperature" in msg and "temperature" in body:    # reasoning models
                     body.pop("temperature")
+                elif "chat_template_kwargs" in body:                    # a server that doesn't know it
+                    body.pop("chat_template_kwargs")
                 else:
                     raise
         choice = (out.get("choices") or [{}])[0]
-        return (choice.get("message") or {}).get("content") or ""
+        msg = choice.get("message") or {}
+        self.last_meta = {"url": self.url, "sent": {k: v for k, v in body.items() if k not in ("messages", "model")},
+                          "finish_reason": choice.get("finish_reason"),
+                          "thinking_chars": len(msg.get("reasoning_content") or msg.get("reasoning") or ""),
+                          "server_reply": msg.get("content") or ""}
+        content = msg.get("content") or ""
+        if not content.strip() and (self.last_meta["thinking_chars"] or choice.get("finish_reason") == "length"):
+            from .prompt import STILL_THINKING
+            why = STILL_THINKING if self.last_meta["thinking_chars"] else \
+                f"the reply was cut off at max_tokens: raise it for this provider (max_tokens = 8192 under [providers.{self.p.name}])"
+            return json.dumps({"command": "", "explanation": why})
+        return content
 
 
 class Anthropic(Backend):
@@ -259,7 +285,9 @@ def make_backend(use: str | None = None) -> Backend:
     except cfg.ConfigError as e:
         raise SystemExit(f"boop: config: {e}")
     if p.type == "fake":
-        return Fake()
+        b = Fake()
+        b.p = p
+        return b
     problems = cfg.check(p)
     if problems:
         raise SystemExit("boop: " + "\n      ".join(problems) + f"\n      (config: {cfg.config_path()})")
@@ -272,7 +300,9 @@ def make_backend(use: str | None = None) -> Backend:
             raise SystemExit(f"boop: {e}")
     if p.type == "llamacpp":
         try:
-            return LlamaCpp(p.model, p.file, p.network)
+            b = LlamaCpp(p.model, p.file, p.network)
+            b.p = p
+            return b
         except NetError as e:
             raise SystemExit(f"boop: {e}")
     raise SystemExit(f"boop: provider {p.name}: unknown type '{p.type}' (llamacpp, openai, anthropic, azure)")

@@ -1,14 +1,16 @@
-"""The panel: an fzf-style picker that opens under your prompt and goes away when you're done.
+"""The panel: opens under your prompt, takes only the rows it needs, and goes away when you're done.
 
-  ╭─ boop ─────────────────────────────────────── ~/code/site · zsh ─╮
-  │ ❯ find pdfs over 10mb in downloads                               │
-  │   ✦ boop · 0.8s ─────────────────────────────────────────────────│
-  │ ▌ find ~/Downloads -type f -name '*.pdf' -size +10M              │
-  │   find . -name '*.pdf'                       list pdfs here      │
-  │                                                                  │
-  │ ──────────────────────────────────────────────────────────────── │
-  │ Finds PDF files larger than 10 MB in Downloads.                  │
-  ╰─ ⏎ run  ⇥ edit  ^Y copy  esc quit ───────────────────────────────╯
+  ❯ my commits from yesterday
+
+  ✦ git log --since=yesterday.midnight --until=today.midnight
+        --author="$(git config user.name)" --oneline
+    your commits from yesterday, one per line
+    qwen3.6 · 1.2s
+
+  from your history
+  ↺ git log --since=yesterday --oneline          list my commits from yesterday
+
+  ⏎ run   ⇥ edit   ^Y copy   esc quit                              ~/code/site
 
 Typing filters what you ran before (fuzzy, instant, no model). Enter on the first row asks the model.
 """
@@ -26,17 +28,16 @@ from .shortcuts import direct, suggestions
 from .ui import IS_WINDOWS, Terminal, home_path, text_width
 
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-HEIGHT = 13                 # rows, borders included
+BODY_MAX = 12               # rows under the prompt before the list scrolls
 MAX_WIDTH = 100             # columns; a wide terminal gets a panel, not a banner
 MAX_HISTORY = 500
 
 # Catppuccin Mocha-ish: soft pastels on a dark terminal. prompt_toolkit maps these down to 256 or 16 colours
 # when the terminal can't do true colour (Apple Terminal), so they stay readable everywhere.
 THEME = {
-    "border": "#585b70", "rule": "#45475a", "title": "#fab387 bold", "dim": "#7f849c", "text": "#cdd6f4",
-    "accent": "#cba6f7", "ok": "#a6e3a1", "pointer": "#cba6f7 bold", "prompt": "#cba6f7 bold",
-    "row.on": "bg:#313244", "hit": "#fab387 bold underline", "warn": "#f38ba8", "warnicon": "#f38ba8 bold",
-    "pill": "bg:#45475a #cdd6f4 bold", "keylabel": "#7f849c", "ask": "#cba6f7 bold", "quote": "#bac2de italic",
+    "text": "#cdd6f4", "note": "#9399b2", "faint": "#6c7086", "label": "#7f849c bold", "key": "#bac2de bold",
+    "accent": "#cba6f7", "answer": "#a6e3a1 bold", "prompt": "#cba6f7 bold", "placeholder": "#585b70 italic",
+    "sel": "bg:#313244", "hit": "#fab387 bold", "warn": "#f38ba8", "quote": "#bac2de italic",
     "sh.cmd": "#89b4fa bold", "sh.flag": "#f9e2af", "sh.string": "#a6e3a1", "sh.path": "#94e2d5",
     "sh.op": "#f38ba8 bold", "sh.var": "#eba0ac", "sh.num": "#fab387", "sh.arg": "#cdd6f4",
 }
@@ -132,7 +133,7 @@ class Result:
 
 
 # Every key is Control, never ⌘: terminals keep Cmd for themselves (Cmd+C copies text in the terminal window).
-HELP = [("⏎  ↑ ↓", "ask boop or run the selected command · move through the list"),
+HELP = [("⏎ · ↑ ↓", "ask boop or run the selected command · move through the list"),
         ("tab", "edit the selected command before running it"),
         ("ctrl Y · ctrl X", "copy the selected command · forget a past run"),
         ("ctrl C", "clear what you typed (on an empty line: leave)"),
@@ -319,162 +320,241 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
         else:
             e.app.exit(result=None)
 
-    # ---- drawing: every row is `│ content │`, content padded/cut to the inner width -----------------
+    # ---- drawing ----------------------------------------------------------------------------------
+    # No box. A prompt line, then only the rows there is something to say on, then one quiet line of keys.
+    # Every content row is ` ` + band + ` `; the selected item's band gets a soft background, edge to edge,
+    # and the text inside a band lines up with the prompt and the keys (column 2).
 
-    def fit(frags, w):
+    warn_cache: dict[str, list[str]] = {}
+
+    def warns(cmd: str) -> list[str]:
+        if cmd not in warn_cache:
+            warn_cache[cmd] = warnings_for(cmd) if cmd.strip() else []
+        return warn_cache[cmd]
+
+    def rows_left() -> int:
+        try:
+            r = get_app().output.get_size().rows
+        except Exception:
+            r = 24
+        return max(3, min(BODY_MAX, r - 5))
+
+    def clip(frags, w):
+        """Cut fragments to w columns, ending in … when something was cut. Returns (frags, width used)."""
         out, used = [], 0
         for style_, text in frags:
             for ch in text:
                 cw = text_width(ch)
                 if used + cw > w:
-                    if out and used < w + 1:
-                        out[-1] = (out[-1][0], out[-1][1][:-1] + "…") if out[-1][1] else out[-1]
-                    return out + [("", " " * max(0, w - used))]
+                    while out and used > w - 1:               # room for the …
+                        used -= text_width(out[-1][1])
+                        out.pop()
+                    return out + [("class:faint", "…")], used + 1
                 out.append((style_, ch))
                 used += cw
-        return out + [("", " " * (w - used))]
+        return out, used
 
-    def row(fn, bg=lambda: ""):
-        def render():
-            w, b = width() - 4, bg()
-            body = [(f"{s} {b}".strip(), t) for s, t in fit(fn(w), w)] if b else fit(fn(w), w)
-            return [("class:border", "│ ")] + body + [("class:border", " │")]
-        return Window(FormattedTextControl(render), height=1, dont_extend_height=True)
+    def spread(left, right, w):
+        """Left-aligned fragments with a note pushed to the right edge, dropped when there isn't room."""
+        lw = sum(text_width(t) for _, t in left)
+        rw = sum(text_width(t) for _, t in right)
+        if right and lw + 3 + rw <= w:
+            return left + [("", " " * (w - lw - rw))] + right
+        return clip(left, w)[0]
 
-    def top():
+    def cmd_frags(command, on):
+        return [(f"{s} bold", t) for s, t in tokens(command)] if on else tokens(command)
+
+    def request_frags(it, room):
+        req = it.request if text_width(it.request) <= room else it.request[:max(1, room - 1)] + "…"
+        return [("class:hit" if k in it.hits else "class:note", ch) for k, ch in enumerate(req)]
+
+    def label(text, note=""):
+        return (None, lambda w, on: [("class:label", text)] + ([("class:faint", f"  {note}")] if note else []))
+
+    def gap():
+        return (None, lambda w, on: [])
+
+    def answer_lines(k, it):
+        """boop's answer: the command (wrapped, never cut), what it does, then who answered and how fast."""
+        out = []
+        parts = _wrap_command(it.command, width() - 10)
+        if len(parts) > 4:
+            parts = parts[:3] + [parts[3] + " …"]
+        for n, part in enumerate(parts):
+            out.append((k, (lambda part, n: lambda w, on:
+                            ([("class:answer", "✦ ")] if n == 0 else [("", "    ")]) + cmd_frags(part, True))(part, n)))
+        for line in _wrap(it.explanation, width() - 10)[:2]:
+            out.append((k, (lambda line: lambda w, on: [("", "  "), ("class:text", line)])(line)))
+        for warning in warns(it.command):
+            out.append((k, (lambda x: lambda w, on: [("", "  "), ("class:warn", f"⚠ {x}")])(warning)))
+        if not it.explanation.startswith("edited"):
+            took = f" · {st['took']:.1f}s" if st.get("took") is not None else ""
+            out.append((k, lambda w, on: [("", "  "), ("class:faint", f"{model}{took}")]))
+        return out
+
+    def one_line(k, it):
+        def draw(w, on):
+            if it.kind == "ask":
+                if st["busy"]:
+                    ch = SPIN[int(time.monotonic() * 12) % len(SPIN)]
+                    secs = time.monotonic() - st["busy"]
+                    return spread([("class:answer", f"{ch} "), ("class:text", "asking "), ("class:accent", model),
+                                   ("class:faint", " …")], [("class:faint", f"{secs:.1f}s")], w)
+                return spread([("class:answer", "✦ "), ("class:text bold" if on else "class:text", "Ask boop  "),
+                               ("class:quote", f"“{it.request}”")], [("class:faint", "⏎")], w)
+            if it.kind in ("direct", "fill"):
+                note = it.explanation + (" · type what goes in {}" if it.kind == "fill" and "{}" in it.command else "")
+                return spread([("class:accent", "» ")] + cmd_frags(it.command, on), [("class:note", note)], w)
+            if it.kind == "answer":                            # the same answer, for another folder
+                where = it.explanation[len("same, "):] if it.explanation.startswith("same, ") else it.explanation
+                return spread([("class:faint", "↳ ")] + cmd_frags(it.command, on), [("class:note", where)], w)
+            left = [("class:faint", "↺ ")] + cmd_frags(it.command, on)
+            room = w - sum(text_width(t) for _, t in left) - 3
+            if it.request and room >= 8:
+                return spread(left, request_frags(it, min(room, w // 2)), w)
+            return clip(left, w)[0]
+        return (k, draw)
+
+    def body():
+        """[(item index or None, draw(w, on))] for everything under the prompt."""
+        if st.get("help"):
+            out = [(None, (lambda k, what: lambda w, on: [("class:key", f"{k:<17}"), ("class:note", what)])(k, what))
+                   for k, what in HELP]
+            out.append(gap())
+            out.append((None, lambda w, on: [("class:faint", "your shortcuts: "), ("class:text", ", ".join(sorted(shortcuts)))]
+                        if shortcuts else [("class:faint", "add your own under [shortcuts] in ~/.config/boop/config.toml")]))
+            out.append((None, lambda w, on: [("class:faint", "at your normal prompt: type English, press "),
+                                             ("class:key", "ctrl G")]))
+            return out
+        if st["mode"] == "confirm":
+            it = st["pending"]
+            out = [(None, (lambda part, n: lambda w, on: ([("class:warn", "⚠ ")] if n == 0 else [("", "    ")]) +
+                           cmd_frags(part, True))(part, n)) for n, part in enumerate(_wrap_command(it.command, width() - 10))]
+            out += [(None, (lambda x: lambda w, on: [("", "  "), ("class:warn", x)])(x)) for x in warns(it.command)]
+            out += [gap(), (None, lambda w, on: [("class:faint", "type "), ("class:key", "yes"),
+                                                 ("class:faint", " and ⏎ to run it anyway, esc to go back")])]
+            return out
+        if st["mode"] == "edit":
+            out = [(None, lambda w, on: [("class:note", "editing · ⏎ runs your version · esc goes back")])]
+            out += [(None, (lambda x: lambda w, on: [("", "  "), ("class:warn", f"⚠ {x}")])(x)) for x in warns(buf.text)]
+            return out
+
+        out, last = [], None
+        items = st["items"]
+        n_past = sum(1 for it in items if it.kind == "past")
+        for k, it in enumerate(items):
+            g = {"direct": "now", "fill": "now", "ask": "answer"}.get(it.kind, it.kind)
+            if it.kind == "answer" and k and items[k - 1].kind == "answer":
+                g = "alts"
+            if g != last:
+                if out:
+                    out.append(gap())
+                if g == "alts":
+                    out.append(label("other folders"))
+                elif g == "past":
+                    out.append(label("recent" if not buf.text.strip() else "from your history",
+                                     f"{n_past}" if n_past > 3 and buf.text.strip() else ""))
+                elif g == "now" and len(items) > 1:
+                    out.append(label("no model needed"))
+                last = g
+            if g == "answer" and it.kind == "answer":
+                out += answer_lines(k, it)
+            else:
+                out.append(one_line(k, it))
+                if it.kind == "ask" and st["busy"] and time.monotonic() - st["busy"] > 8:
+                    out.append((k, lambda w, on: [("", "  "), ("class:faint", "big models take a while the first time")]))
+            if it.kind == "ask" and st["error"] and not st["busy"]:
+                for line in _wrap(st["error"], width() - 10)[:3]:
+                    out.append((None, (lambda line: lambda w, on: [("", "  "), ("class:warn", line)])(line)))
+        if not items and st["error"]:
+            out += [(None, (lambda line: lambda w, on: [("class:warn", line)])(line)) for line in _wrap(st["error"], width() - 8)[:3]]
+        return out
+
+    def visible():
+        """The slice of body() that fits, scrolled so the selected item (and its label) is all on screen."""
+        lines, room = body(), rows_left()
+        if len(lines) <= room:
+            st["top"] = 0
+            return lines
+        mine = [n for n, (k, _) in enumerate(lines) if k is not None and k == st["sel"]] or [0]
+        first = mine[0]
+        while first and lines[first - 1][0] is None:           # keep its label (and the gap before it) with it
+            first -= 1
+        top_ = st.get("top", 0)
+        top_ = min(top_, first)
+        if mine[-1] >= top_ + room:
+            top_ = mine[-1] - room + 1
+        st["top"] = max(0, min(top_, len(lines) - room))
+        return lines[st["top"]:st["top"] + room]
+
+    def render_body():
         w = width()
-        left = [("class:border", "╭─ "), ("class:title", "boop"), ("class:border", " ")]
-        right_text = f" {_short_path(home_path(cwd), min(w - 22, w // 2))} · {shell} "
-        right = [("class:dim", right_text), ("class:border", "─╮")]
-        fill = w - 8 - text_width(right_text) - 2
-        return left + [("class:border", "─" * max(0, fill))] + right
+        band = w - 2                                          # 1 column of margin on each side
+        out = []
+        for k, draw in visible():
+            on = k is not None and k == st["sel"] and st["mode"] == "search"
+            frags, used = clip(draw(band - 2, on), band - 2)
+            line = [("", " ")] + frags + [("", " " * (band - 2 - used + 1))]
+            if on:
+                line = [(f"{s} class:sel".strip(), t) for s, t in line]
+            out += [("", " ")] + line + [("", "\n")]
+        return out[:-1] if out else []
 
-    def bottom():
+    def render_keys():
         w = width()
         if st["mode"] == "confirm":
-            keys_ = [("type yes ⏎", "run"), ("esc", "back")]
+            keys_ = [("yes ⏎", "run"), ("esc", "back")]
         elif st["mode"] == "edit":
             keys_ = [("⏎", "run"), ("esc", "back")]
         elif st.get("help"):
-            keys_ = [("⌫", "back to typing"), ("esc", "quit")]
+            keys_ = [("⌫", "back"), ("esc", "quit")]
         else:
-            keys_ = [("⏎", "run" if (selected() and selected().kind != "ask") else "ask"), ("tab", "edit"),
-                     ("^Y", "copy")] + ([("^X", "forget")] if selected() and selected().kind == "past" else []) + \
-                ([("?", "keys")] if not buf.text.strip() else []) + [("esc", "quit")]
-            keys_ = [(k.replace("^", "ctrl "), label) for k, label in keys_]
-        frags, used = [("class:border", "╰─ ")], 3
-        for k, label in keys_:
-            piece = f" {k}  {label}  "
-            if used + text_width(piece) > w - 3:
+            it = selected()
+            keys_ = [("⏎", "ask" if it is None or it.kind == "ask" else "run")]
+            if it and it.kind != "ask":
+                keys_ += [("⇥", "edit"), ("^Y", "copy")]
+            if it and it.kind == "past":
+                keys_ += [("^X", "forget")]
+            keys_ += ([("?", "keys")] if not buf.text.strip() else []) + [("esc", "quit")]
+        for drop in ("? keys", "^X forget", "^Y copy", "⇥ edit"):       # narrow terminal: the least needed go first
+            if sum(text_width(f"{k} {what}   ") for k, what in keys_) + 2 <= w:
                 break
-            frags += [("class:pill", f" {k} "), ("class:keylabel", f" {label}  ")]
-            used += text_width(piece)
-        return frags + [("class:border", "─" * max(0, w - used - 1) + "╯")]
-
-    def info(w):
-        if st["mode"] == "confirm":
-            ws = warnings_for(st["pending"].command)
-            return [("class:warnicon", "⚠ "), ("class:warn", "; ".join(ws)), ("class:dim", " · type yes to run it")]
-        if st["mode"] == "edit":
-            return [("class:accent", "✎ "), ("class:dim", "editing · ⏎ runs your version")]
-        if st["busy"]:
-            ch = SPIN[int(time.monotonic() * 12) % len(SPIN)]
-            secs = time.monotonic() - st["busy"]
-            return [("class:accent", f"{ch} "), ("class:dim", "asking "), ("class:text", model),
-                    ("class:dim", f" · {secs:.1f}s ")]
-        if st["error"]:
-            return [("class:warn", st["error"])]
-        if st.get("help") or buf.text.strip().startswith("!"):
-            icon, words = ("? ", "keys and shortcuts ") if st.get("help") else ("⚡ ", "runs exactly as typed · no model ")
-            return [("class:accent", icon), ("class:dim", words),
-                    ("class:rule", "─" * max(0, w - text_width(icon) - text_width(words)))]
-        n_past = sum(1 for it in st["items"] if it.kind == "past")
-        head = []
-        if st["answer"] is not None and st["asked_for"] == buf.text.strip():
-            head = [("class:ok", "✦ "), ("class:text", model), ("class:dim", f" · {st['took']:.1f}s  ")]
-        elif not buf.text.strip():
-            head = [("class:dim", "type what you want · ↑↓ recent  " if runs else "type what you want  ")]
-        tail = f"{n_past} past " if n_past else ""
-        used = sum(text_width(t) for _, t in head) + len(tail)
-        return head + [("class:dim", tail), ("class:rule", "─" * max(0, w - used))]
-
-    def row_index(i):
-        return max(0, st["sel"] - (LIST - 1)) + i
-
-    def list_row(i):
-        def fn(w):
-            if st.get("help"):
-                if i >= len(HELP):
-                    return []
-                k, what = HELP[i]
-                return [("", "  "), ("class:pill", f" {k:<15} "), ("class:text", f"  {what}")]
-            items = st["items"]
-            j = row_index(i)
-            if j >= len(items):
-                return []
-            it, on = items[j], j == st["sel"]
-            mark = [("class:pointer", "▌ ")] if on else [("", "  ")]
-            if it.kind in ("direct", "fill"):
-                cmd = tokens(it.command)
-                frags = [("", "  "), ("class:accent", "⚡ ")] + ([(f"{s} bold", t) for s, t in cmd] if on else cmd)
-                frags[0] = mark[0]
-                note = it.explanation + (" · type what goes in {}" if it.kind == "fill" and "{}" in it.command else "")
-                room = w - 2 - text_width("⚡ ") - text_width(it.command)    # ⚡ is a wide character
-                if room > text_width(note) + 3:
-                    frags += [("", " " * (room - text_width(note))), ("class:dim", note)]
-                return frags
-            if it.kind == "ask":
-                return mark + [("class:ask", "✦ ask boop  "), ("class:quote", f"“{it.request}”")]
-            cmd = tokens(it.command)
-            frags = mark + ([(f"{s} bold", t) for s, t in cmd] if on else cmd)
-            if it.kind == "past" and it.request:
-                room = w - 2 - text_width(it.command) - 4
-                if room > 8:
-                    req = it.request if text_width(it.request) <= room else it.request[:room - 1] + "…"
-                    req_frags = [("class:hit" if k in it.hits else "class:dim", ch) for k, ch in enumerate(req)]
-                    frags += [("", " " * (room - text_width(req) + 4))] + req_frags
-            elif it.explanation.startswith("same, in "):
-                frags += [("class:dim", "   " + it.explanation)]
-            return frags
-        return row(fn, bg=lambda: "class:row.on" if row_index(i) == st["sel"] and st["items"] else "")
-
-    def preview(line_no):
-        def fn(w):
-            if st.get("help"):
-                lines = [[("class:dim", "your shortcuts: "), ("class:text", ", ".join(sorted(shortcuts)))]] if shortcuts \
-                    else [[("class:dim", "add your own under [shortcuts] in ~/.config/boop/config.toml (boop --init-config)")]]
-                lines.append([("class:dim", "hotkey at your normal prompt: type English, press ctrl G")])
-                return lines[line_no] if line_no < len(lines) else []
-            if st["mode"] in ("edit", "confirm"):
-                it = st.get("pending") if st["mode"] == "confirm" else None
-                text = it.explanation if it else ""
-            else:
-                it = selected()
-                text = "" if not it or it.kind == "ask" else (it.explanation or
-                                                              (f"you ran this for “{it.request}”" if it.request else ""))
-            ws = warnings_for(it.command) if it and it.kind != "ask" and st["mode"] == "search" else []
-            lines = [[("class:warnicon", "⚠ "), ("class:warn", w_)] for w_ in ws] + \
-                [[("class:text", l)] for l in _wrap(text, w)]
-            return lines[line_no] if line_no < len(lines) else []
-        return row(fn)
+            keys_ = [kw for kw in keys_ if f"{kw[0]} {kw[1]}" != drop]
+        left, used = [("", "  ")], 2
+        for k, what in keys_:
+            left += [("class:key", k), ("class:faint", f" {what}   ")]
+            used += text_width(f"{k} {what}   ")
+        room = min(w // 3, w - used - 2)
+        if room >= 12:
+            where = _short_path(home_path(cwd), room)
+            left += [("", " " * (w - used - text_width(where) - 2)), ("class:faint", where)]
+        return left
 
     def prompt_frags():
-        sign = {"search": "❯ ", "edit": "✎ ", "confirm": "yes? "}[st["mode"]]
-        return [("class:border", "│ "), ("class:prompt", sign)]
+        sign, style_ = {"search": ("❯ ", "class:prompt"), "edit": ("✎ ", "class:accent"),
+                        "confirm": ("yes? ", "class:warn")}[st["mode"]]
+        return [("", "  "), (style_, sign)]
 
-    LIST = HEIGHT - 7
-    rows = [Window(FormattedTextControl(top), height=1),
-            VSplit([Window(FormattedTextControl(prompt_frags), dont_extend_width=True, height=1),
-                    Window(BufferControl(buf), height=1),
-                    Window(FormattedTextControl([("class:border", " │")]), width=2, height=1)]),
-            row(info)]
-    rows += [list_row(i) for i in range(LIST)]
-    rows += [row(lambda w: [("class:rule", "─" * w)]), preview(0), preview(1),
-             Window(FormattedTextControl(bottom), height=1)]
-
+    from prompt_toolkit.filters import Condition
     from prompt_toolkit.layout.dimension import Dimension
+    from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
+
+    hint = ConditionalProcessor(AfterInput("describe a command in plain English", style="class:placeholder"),
+                                Condition(lambda: not buf.text and st["mode"] == "search"))
+    rows = [VSplit([Window(FormattedTextControl(prompt_frags), dont_extend_width=True, height=1),
+                    Window(BufferControl(buf, input_processors=[hint]), height=1)]),
+            Window(height=lambda: Dimension.exact(1 if visible() else 0)),       # air under the prompt
+            Window(FormattedTextControl(render_body), height=lambda: Dimension.exact(len(visible())),
+                   dont_extend_height=True),
+            Window(height=1),
+            Window(FormattedTextControl(render_keys), height=1)]
+
+    from prompt_toolkit.output.color_depth import ColorDepth
+
     panel = VSplit([HSplit(rows, width=lambda: Dimension.exact(width())), Window()])
-    app = Application(
+    true_colour = os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")   # exact colours, not the nearest of 256
+    app = Application(color_depth=ColorDepth.TRUE_COLOR if true_colour else None,
         layout=Layout(panel, focused_element=buf), key_bindings=keys, full_screen=False,
         erase_when_done=True, refresh_interval=0.1, mouse_support=False,
         input=create_input(stdin=term.inp), output=create_output(stdout=term.out),
@@ -483,6 +563,8 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
     if auto_ask and query.strip():
         app.pre_run_callables.append(start_ask)
     return app.run()
+
+
 
 
 def _short_path(path: str, room: int) -> str:
@@ -505,3 +587,16 @@ def _wrap(text: str, w: int) -> list[str]:
         else:
             line = f"{line} {word}" if line else word
     return out + ([line] if line else [])
+
+
+def _wrap_command(cmd: str, w: int) -> list[str]:
+    """A long command over several lines, broken at spaces where it can be (never changes the command)."""
+    out, rest = [], cmd
+    while text_width(rest) > w > 10:
+        nice = max(rest.rfind(sep, 0, w) for sep in (" -", " | ", " && ", " || ", " ; "))   # before a flag or a pipe
+        cut = nice if nice > w // 2 else rest.rfind(" ", 0, w)
+        cut = cut if cut > w // 3 else w
+        out.append(rest[:cut])
+        rest = rest[cut:].lstrip(" ") if rest[cut:cut + 1] == " " else rest[cut:]
+    return out + [rest]
+

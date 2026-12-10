@@ -86,6 +86,9 @@ class Provider:
     deployment: str | None = None       # azure
     api_version: str | None = None      # azure
     file: str | None = None             # llamacpp: file inside the HF repo
+    thinking: bool | None = None        # reasoning models: false = answer straight away (default on local servers)
+    max_tokens: int | None = None       # room for the reply (a thinking model needs more)
+    extra_body: dict = field(default_factory=dict)   # sent as-is with each request: {reasoning_effort = "low"}…
     network: Network = field(default_factory=Network)
 
 
@@ -94,7 +97,8 @@ class ConfigError(Exception):
 
 
 PROVIDER_KEYS = {"preset", "type", "model", "base_url", "api_key", "api_key_env", "api_key_cmd", "api_key_header",
-                 "api_key_prefix", "headers", "effort", "deployment", "api_version", "file", "network"}
+                 "api_key_prefix", "headers", "effort", "deployment", "api_version", "file", "network",
+                 "thinking", "max_tokens", "extra_body"}
 TOP_KEYS = {"use", "providers", "network", "shortcuts"}
 _KEY_TYPOS = {"apikey", "api-key", "key", "token", "api_token", "secret", "password", "openai_api_key"}
 
@@ -127,6 +131,12 @@ def validate(raw: dict) -> None:
                 hint = _did_you_mean(k, PROVIDER_KEYS)
                 raise ConfigError(f"providers.{name}: unknown setting '{k}'" + (f": did you mean '{hint}'?" if hint else
                                   f" (known: {', '.join(sorted(PROVIDER_KEYS))})"))
+        if "thinking" in spec and not isinstance(spec["thinking"], bool):
+            raise ConfigError(f"providers.{name}.thinking is true or false (no quotes)")
+        if "max_tokens" in spec and (not isinstance(spec["max_tokens"], int) or spec["max_tokens"] < 16):
+            raise ConfigError(f"providers.{name}.max_tokens is a number of tokens, like 4096")
+        if "extra_body" in spec and not isinstance(spec["extra_body"], dict):
+            raise ConfigError(f"providers.{name}.extra_body is a table, like extra_body = {{ reasoning_effort = \"low\" }}")
         envs = spec.get("api_key_env")
         for env in ([envs] if isinstance(envs, str) else envs or []):
             if not _looks_like_env_name(env):
@@ -223,7 +233,8 @@ def provider(name: str, raw: dict | None = None) -> Provider:
                  api_key=key, api_key_source=source, api_key_header=header, api_key_prefix=prefix,
                  headers=dict(spec.get("headers") or {}),
                  effort=spec.get("effort"), deployment=spec.get("deployment"), api_version=spec.get("api_version"),
-                 file=spec.get("file"), network=net)
+                 file=spec.get("file"), thinking=spec.get("thinking"), max_tokens=spec.get("max_tokens"),
+                 extra_body=dict(spec.get("extra_body") or {}), network=net)
     return p
 
 
@@ -284,6 +295,14 @@ use = "local"                 # boop's own small model, runs on your machine
 # [providers.ollama]
 # preset = "ollama"
 # model = "qwen2.5-coder:7b"
+
+# [providers.mtplx]                     # any local OpenAI-compatible server: MTPLX, vLLM, mlx-lm…
+# preset = "openai"
+# base_url = "http://127.0.0.1:8000/v1"
+# model = "…"
+# thinking = false                      # reasoning models: answer straight away (default here); true = think first
+# max_tokens = 4096
+# extra_body = { reasoning_effort = "low" }   # anything else the server takes
 
 # [providers.claude]
 # preset = "anthropic"         # needs: pipx inject boop-cli anthropic   (or pip install "boop-cli[anthropic]")

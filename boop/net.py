@@ -159,7 +159,10 @@ def explain(exc: BaseException, url: str, net: Network) -> str:
     if isinstance(reason, ssl.SSLError):
         return f"TLS handshake with {host} failed ({text}). A proxy may be interfering; see `boop --doctor`."
     if isinstance(reason, (socket.timeout, TimeoutError)) or "timed out" in text:
-        return f"{host} did not answer within {net.timeout:.0f}s (network.timeout)."
+        local = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        return (f"{host} did not answer within {net.timeout:.0f}s (network.timeout)."
+                + (" A big local model can take a minute or more the first time it loads into memory: try again, "
+                   "or give it longer with timeout = 300 under [network]." if local else ""))
     if isinstance(reason, ConnectionRefusedError) or "Connection refused" in text:
         return f"nothing is listening at {url.split('/v1')[0]}: is the server (Ollama, LM Studio, …) running?"
     if isinstance(reason, socket.gaierror) or "Name or service not known" in text or "nodename nor servname" in text:

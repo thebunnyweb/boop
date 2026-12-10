@@ -94,7 +94,7 @@ def test_the_whole_setup_with_a_local_server(server, config_file, monkeypatch):
 
 def test_a_failed_try_offers_another_pick(server, config_file, monkeypatch):
     monkeypatch.setattr(setup, "LOCAL_SERVERS", [(server, f"server{server}", "server")])
-    replies = iter(["1", "1", "n"])
+    replies = iter(["1", "1", "1", "n"])        # server, qwen3 model, "answer straight away", don't retry
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
 
     def broken():
@@ -116,9 +116,10 @@ def test_cli_setup_end_to_end(server, config_file, monkeypatch, capsys):
     """boop --setup with the real answer pipeline against the server."""
     from boop import cli
     monkeypatch.setattr(setup, "LOCAL_SERVERS", [(server, f"server{server}", "server")])
-    replies = iter(["1", "1"])
+    replies = iter(["1", "1", "2"])             # server, qwen3 model, "think first"
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
     assert cli.main(["--setup", "--shell", "bash"]) == 0
+    assert cfg.load_file()["providers"]["mtplx"]["thinking"] is True
     out = capsys.readouterr().out
     assert "I'd run    ls -la" in out and "MTPLX" in out and "boop! it works." in out
 
@@ -130,3 +131,11 @@ def test_first_run_only_with_someone_at_the_keyboard(config_file, monkeypatch):
     config_file.parent.mkdir(parents=True)
     config_file.write_text('use = "local"\n')
     assert not setup.first_run()                       # already configured
+
+
+def test_thinking_models_are_recognised():
+    for name in ("qwen3.6-35b-a3b-mtplx", "deepseek-r1:14b", "QwQ-32B", "gpt-oss-20b"):
+        assert setup.THINKERS.search(name), name
+    for name in ("qwen2.5-coder:7b", "gemma-4-12b", "llama3.3"):
+        assert not setup.THINKERS.search(name), name
+

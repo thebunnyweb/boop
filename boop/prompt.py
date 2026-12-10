@@ -141,16 +141,30 @@ def with_alternatives(ans: Answer, known: list) -> Answer:
 _FENCE = re.compile(r"```(?:\w+)?\s*\n?(.*?)```", re.S)
 
 
+STILL_THINKING = ("the model was still thinking when it hit its limit (a reasoning model that ignored boop's "
+                  "\"don't think\"). Give it room with thinking = true for that provider (boop --setup asks), "
+                  "or pick a model that doesn't think")
+EMPTY = "the model sent back an empty answer. boop --doctor checks it; boop --setup picks another model"
+NO_IDEA = "the model didn't come up with a command for that. Say it another way, or try a bigger model (boop --setup)"
+
+
 def parse_answer(text: str) -> Answer:
-    """JSON when the model behaves; a fenced block or the first line when it doesn't."""
-    text = (text or "").strip()
+    """JSON when the model behaves; a fenced block or the first line when it doesn't. With no command, the
+    explanation says why, so nobody is left with a bare "no command"."""
+    raw = text or ""
+    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()   # reasoning models (Qwen3…)
+    if text.startswith("<think>"):                    # cut off while still thinking: no answer in it
+        return Answer("", STILL_THINKING)
+    if not text:
+        return Answer("", STILL_THINKING if "<think>" in raw else EMPTY)
     m = re.search(r"\{.*\}", text, re.S)
     if m:
         try:
             d = json.loads(m.group(0))
-            return Answer(str(d.get("command") or "").strip(), str(d.get("explanation") or "").strip())
+            cmd, why = str(d.get("command") or "").strip(), str(d.get("explanation") or "").strip()
+            return Answer(cmd, why or ("" if cmd else NO_IDEA))
         except json.JSONDecodeError:
             pass
     m = _FENCE.search(text)
     cmd = (m.group(1) if m else text).strip().splitlines()
-    return Answer(cmd[0].strip() if cmd else "", "")
+    return Answer(cmd[0].strip() if cmd else "", "" if cmd else NO_IDEA)

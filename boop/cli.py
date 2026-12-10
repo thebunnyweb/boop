@@ -17,6 +17,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 
 from . import __version__
 from .context import Context, detect_shell, forget, load_history, remember
@@ -32,6 +33,21 @@ _STAYS_IN_SUBSHELL = re.compile(r"^\s*(cd|pushd|popd|export|unset|source|alias|s
 
 _backend = None
 _backend_lock = threading.Lock()      # the panel preloads the model in a thread while you type
+
+
+def generate(messages: list[dict]) -> str:
+    """Ask the model; in debug mode, log what went in and what came out."""
+    from . import debug
+    b, start = backend(), time.monotonic()
+    try:
+        raw = b.generate(messages)
+    except Exception as e:
+        debug.record(getattr(b, "p", None), messages, error=str(e), seconds=time.monotonic() - start,
+                     meta=getattr(b, "last_meta", None))
+        raise
+    debug.record(getattr(b, "p", None), messages, raw=raw, seconds=time.monotonic() - start,
+                 meta=getattr(b, "last_meta", None))
+    return raw
 
 
 def backend():
@@ -56,10 +72,7 @@ def _try_provider(shell: str) -> str:
     global _backend
     from .setup import TEST_REQUEST
     _backend = None                                  # a fresh backend for whatever was just chosen
-    try:
-        ans = answer(TEST_REQUEST, shell)
-    finally:
-        _clear(None)                                 # the "thinking…" status
+    ans = parse_answer(generate(build_messages(TEST_REQUEST, context_for(TEST_REQUEST, shell))))
     if not ans.command:
         raise RuntimeError(ans.explanation or "no command came back")
     return ans.command
@@ -118,16 +131,16 @@ def ask(request: str, ctx: Context, term=None) -> Answer:
     if term is None:                        # -p and hotkeys: a quiet note on stderr
         _status(None, style("  boop: thinking…", DIM))
         try:
-            return parse_answer(backend().generate(build_messages(request, ctx)))
+            return parse_answer(generate(build_messages(request, ctx)))
         finally:
             _clear(None)
     with Spinner(term):
-        return parse_answer(backend().generate(build_messages(request, ctx)))
+        return parse_answer(generate(build_messages(request, ctx)))
 
 
 def explain(command: str, shell: str) -> int:
     ctx = Context.gather(shell)
-    ans = parse_answer(backend().generate(build_explain_messages(command, ctx)))
+    ans = parse_answer(generate(build_explain_messages(command, ctx)))
     print(ans.explanation or "(no explanation)")
     for w in warnings(command, shell):
         print(f"⚠ {w}")
@@ -190,7 +203,7 @@ def interactive(term, shell: str, *, out: str | None, request: str = "", english
 
     def ask_model(req: str) -> Answer:
         ctx = context_for(req, shell, sample=sample)
-        return with_alternatives(parse_answer(backend().generate(build_messages(req, ctx))), ctx.known)
+        return with_alternatives(parse_answer(generate(build_messages(req, ctx))), ctx.known)
     from .shortcuts import direct
     shortcuts = _shortcuts()
     try:
@@ -293,11 +306,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--doctor", action="store_true", help="test the provider: key, TLS, proxy, a real request")
     ap.add_argument("--init-config", action="store_true", help="write a commented starter config file")
     ap.add_argument("--download", action="store_true", help="download the local model now, for offline use later")
+    ap.add_argument("--debug", action="store_true",
+                    help="show what was sent to the model and what came back (also: BOOP_DEBUG=1; log: debug.log)")
     ap.add_argument("--version", action="version", version=f"boop {__version__}")
     ap.add_argument("--out", help=argparse.SUPPRESS)
     ap.add_argument("--repl", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--banner", action="store_true", help=argparse.SUPPRESS)   # old shell scripts pass it
     a = ap.parse_args(argv)
+    if a.debug:
+        import atexit
+        from . import debug
+        os.environ["BOOP_DEBUG"] = "1"
+        atexit.register(debug.report)
 
     if a.setup or a.init == "":
         return setup(detect_shell(a.shell))

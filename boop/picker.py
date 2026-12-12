@@ -1,6 +1,9 @@
 """The panel: opens under your prompt, takes only the rows it needs, and goes away when you're done.
 
-  ❯ my commits from yesterday
+╭──────────────────────────────────────────────────────────────────────────╮
+│ ❯ my commits from yesterday                                              │
+╰──────────────────────────────────────────────────────────────────────────╯
+  ⏎ run   ⇥ edit   ^Y copy   esc quit                              ~/code/site
 
   ✦ git log --since=yesterday.midnight --until=today.midnight
         --author="$(git config user.name)" --oneline
@@ -9,8 +12,6 @@
 
   from your history
   ↺ git log --since=yesterday --oneline          list my commits from yesterday
-
-  ⏎ run   ⇥ edit   ^Y copy   esc quit                              ~/code/site
 
 Typing filters what you ran before (fuzzy, instant, no model). Enter on the first row asks the model.
 """
@@ -35,7 +36,7 @@ MAX_HISTORY = 500
 # Catppuccin Mocha-ish: soft pastels on a dark terminal. prompt_toolkit maps these down to 256 or 16 colours
 # when the terminal can't do true colour (Apple Terminal), so they stay readable everywhere.
 THEME = {
-    "text": "#cdd6f4", "note": "#9399b2", "faint": "#6c7086", "label": "#7f849c bold", "key": "#bac2de bold",
+    "text": "#cdd6f4", "box": "#7f849c", "note": "#9399b2", "faint": "#6c7086", "label": "#7f849c bold", "key": "#bac2de bold",
     "accent": "#cba6f7", "answer": "#a6e3a1 bold", "prompt": "#cba6f7 bold", "placeholder": "#585b70 italic",
     "sel": "bg:#313244", "hit": "#fab387 bold", "warn": "#f38ba8", "quote": "#bac2de italic",
     "sh.cmd": "#89b4fa bold", "sh.flag": "#f9e2af", "sh.string": "#a6e3a1", "sh.path": "#94e2d5",
@@ -337,7 +338,7 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
             r = get_app().output.get_size().rows
         except Exception:
             r = 24
-        return max(3, min(BODY_MAX, r - 5))
+        return max(3, min(BODY_MAX, r - 6))
 
     def clip(frags, w):
         """Cut fragments to w columns, ending in … when something was cut. Returns (frags, width used)."""
@@ -531,10 +532,18 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
             left += [("", " " * (w - used - text_width(where) - 2)), ("class:faint", where)]
         return left
 
+    # Where you type is a box, like a chat input: you always know where your words go. Its border takes the
+    # mode's colour: quiet while you type, mauve while you edit a command, red while it waits for "yes".
+    def box_style():
+        return {"search": "class:box", "edit": "class:accent", "confirm": "class:warn"}[st["mode"]]
+
     def prompt_frags():
         sign, style_ = {"search": ("❯ ", "class:prompt"), "edit": ("✎ ", "class:accent"),
                         "confirm": ("yes? ", "class:warn")}[st["mode"]]
-        return [("", "  "), (style_, sign)]
+        return [(box_style(), "│ "), (style_, sign)]
+
+    def box_edge(left, right):
+        return lambda: [(box_style(), left + "─" * max(0, width() - 2) + right)]
 
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.layout.dimension import Dimension
@@ -542,13 +551,15 @@ def pick(term: Terminal, *, ask, warnings_for, cwd: str, shell: str, model: str,
 
     hint = ConditionalProcessor(AfterInput("describe a command in plain English", style="class:placeholder"),
                                 Condition(lambda: not buf.text and st["mode"] == "search"))
-    rows = [VSplit([Window(FormattedTextControl(prompt_frags), dont_extend_width=True, height=1),
-                    Window(BufferControl(buf, input_processors=[hint]), height=1)]),
-            Window(height=lambda: Dimension.exact(1 if visible() else 0)),       # air under the prompt
+    rows = [Window(FormattedTextControl(box_edge("╭", "╮")), height=1),
+            VSplit([Window(FormattedTextControl(prompt_frags), dont_extend_width=True, height=1),
+                    Window(BufferControl(buf, input_processors=[hint]), height=1),
+                    Window(FormattedTextControl(lambda: [(box_style(), " │")]), width=2, height=1)]),
+            Window(FormattedTextControl(box_edge("╰", "╯")), height=1),
+            Window(FormattedTextControl(render_keys), height=1),                 # the keys, right under the box
+            Window(height=lambda: Dimension.exact(1 if visible() else 0)),
             Window(FormattedTextControl(render_body), height=lambda: Dimension.exact(len(visible())),
-                   dont_extend_height=True),
-            Window(height=1),
-            Window(FormattedTextControl(render_keys), height=1)]
+                   dont_extend_height=True)]
 
     from prompt_toolkit.output.color_depth import ColorDepth
 

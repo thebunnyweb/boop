@@ -8,7 +8,10 @@ Say what you want in plain English. boop shows you the command. Press Enter to r
 
 ```console
 $ boop find pdfs over 10mb in downloads
-  ❯ find pdfs over 10mb in downloads
+╭──────────────────────────────────────────────────────────────────────────╮
+│ ❯ find pdfs over 10mb in downloads                                       │
+╰──────────────────────────────────────────────────────────────────────────╯
+  ⏎ run   ⇥ edit   ^Y copy   esc quit                           ~/code/site
 
   ✦ find ~/Downloads -type f -name '*.pdf' -size +10M
     PDFs bigger than 10 MB in Downloads
@@ -17,8 +20,6 @@ $ boop find pdfs over 10mb in downloads
   from your history
   ↺ find . -name '*.pdf'                                  list pdfs in here
   ↺ du -sh ~/Downloads/*.pdf                            how big are my pdfs
-
-  ⏎ run   ⇥ edit   ^Y copy   esc quit                           ~/code/site
 ```
 
 The panel opens under your prompt and disappears when you're done, leaving one line: `❯ the command`.

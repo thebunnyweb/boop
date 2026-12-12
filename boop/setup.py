@@ -436,7 +436,12 @@ class Boop(Plain):
                 top = min(top, max(0, len(body) - room))
                 filt = (self.k(query, "text") + self.k("▏", "accent") if query
                         else self.k("▏", "accent") + self.k("type to filter", "faint"))
-                lines = ["", f"  {self.k(title, 'text', True)}", f"  {self.k('❯', 'accent', True)} {filt}", ""]
+                inner = width - 4                            # the filter sits in a box, like the panel's input
+                typed_w = self.ui.text_width(query if query else "▏type to filter") + (1 if query else 0)
+                edge = lambda l, r: " " + self.k(l + "─" * inner + r, "label")
+                lines = ["", f"  {self.k(title, 'text', True)}", edge("╭", "╮"),
+                         " " + self.k("│", "label") + f" {self.k('❯', 'accent', True)} {filt}"
+                         + " " * max(0, inner - 3 - typed_w) + self.k("│", "label"), edge("╰", "╯")]
                 lines += [b for _, b in body[top:top + room]]
                 if not shown:
                     lines.append("  " + self.k("nothing matches" + (" · ⏎ keeps what you typed" if free else ""), "faint"))

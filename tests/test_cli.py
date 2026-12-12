@@ -131,7 +131,7 @@ def test_panel_asks_then_runs(tmp_path):
                                 ["find pdf files\r", "\r"], _pty_env(tmp_path), tmp_path)
     text = _plain_text(screen)
     assert rc == 0 and out.read_text() == "find . -name '*.pdf'"
-    assert "✦" in text and "⏎ run" in text and "fake answer for 'pdf'" in text and "❯ find . -name '*.pdf'" in text
+    assert "╭─" in text and "✦" in text and "fake answer for 'pdf'" in text and "❯ find . -name '*.pdf'" in text
     runs = [json.loads(l) for l in (tmp_path / "state" / "boop" / "history.jsonl").read_text().splitlines()]
     assert runs[-1]["request"] == "find pdf files" and runs[-1]["command"] == "find . -name '*.pdf'"
 
